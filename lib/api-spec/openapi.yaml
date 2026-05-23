@@ -1,0 +1,2074 @@
+openapi: 3.1.0
+info:
+  # Do not change the title, if the title changes, the import paths will be broken
+  title: Api
+  version: 0.1.0
+  description: Synapse — AI/ML Engineer Social Platform API
+servers:
+  - url: /api
+    description: Base API path
+tags:
+  - name: health
+    description: Health operations
+  - name: auth
+    description: Authentication
+  - name: users
+    description: User profiles and follows
+  - name: feed
+    description: Social feed
+  - name: posts
+    description: Posts
+  - name: comments
+    description: Comments (universal)
+  - name: stories
+    description: Stories (24h expiry)
+  - name: models
+    description: AI models
+  - name: benchmarks
+    description: Benchmark battles
+  - name: papers
+    description: Research papers
+  - name: news
+    description: AI news feed
+  - name: datasets
+    description: HuggingFace datasets
+  - name: messages
+    description: Direct messages
+  - name: notifications
+    description: Notifications
+  - name: rooms
+    description: Live training rooms
+  - name: sota
+    description: SOTA Node integration
+  - name: search
+    description: Search
+  - name: storage
+    description: Object storage
+
+paths:
+  /healthz:
+    get:
+      operationId: healthCheck
+      tags: [health]
+      summary: Health check
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+
+  # ─── AUTH ───────────────────────────────────────────────────────────────────
+  /auth/me:
+    get:
+      operationId: getMe
+      tags: [auth]
+      summary: Get current user profile
+      responses:
+        "200":
+          description: Current user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          description: Unauthorized
+
+  /auth/sync:
+    post:
+      operationId: syncUser
+      tags: [auth]
+      summary: Sync Clerk user to DB on first login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserSyncInput"
+      responses:
+        "200":
+          description: Synced user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+
+  # ─── USERS ──────────────────────────────────────────────────────────────────
+  /users/{username}:
+    get:
+      operationId: getUserProfile
+      tags: [users]
+      summary: Get user profile by username
+      parameters:
+        - name: username
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: User profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserProfile"
+        "404":
+          description: Not found
+
+  /users/{username}/follow:
+    post:
+      operationId: followUser
+      tags: [users]
+      summary: Follow a user
+      parameters:
+        - name: username
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FollowResult"
+    delete:
+      operationId: unfollowUser
+      tags: [users]
+      summary: Unfollow a user
+      parameters:
+        - name: username
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FollowResult"
+
+  /users/{username}/models:
+    get:
+      operationId: getUserModels
+      tags: [users]
+      summary: Get user's models
+      parameters:
+        - name: username
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Models list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Model"
+
+  /users/{username}/posts:
+    get:
+      operationId: getUserPosts
+      tags: [users]
+      summary: Get user's posts
+      parameters:
+        - name: username
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          schema:
+            type: ["string", "null"]
+      responses:
+        "200":
+          description: Posts list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PostPage"
+
+  /users/me/profile:
+    patch:
+      operationId: updateMyProfile
+      tags: [users]
+      summary: Update current user profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProfileUpdate"
+      responses:
+        "200":
+          description: Updated user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+
+  /users/stats/overview:
+    get:
+      operationId: getMyStats
+      tags: [users]
+      summary: Get current user stats overview
+      responses:
+        "200":
+          description: Stats overview
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserStats"
+
+  # ─── FEED ────────────────────────────────────────────────────────────────────
+  /feed:
+    get:
+      operationId: getFeed
+      tags: [feed]
+      summary: Get social feed
+      parameters:
+        - name: tab
+          in: query
+          schema:
+            type: string
+            enum: [foryou, following, papers, live]
+            default: foryou
+        - name: cursor
+          in: query
+          schema:
+            type: ["string", "null"]
+      responses:
+        "200":
+          description: Feed posts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PostPage"
+
+  # ─── POSTS ───────────────────────────────────────────────────────────────────
+  /posts:
+    get:
+      operationId: getPosts
+      tags: [posts]
+      summary: List posts
+      parameters:
+        - name: cursor
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: post_type
+          in: query
+          schema:
+            type: ["string", "null"]
+      responses:
+        "200":
+          description: Posts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PostPage"
+    post:
+      operationId: createPost
+      tags: [posts]
+      summary: Create a post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PostInput"
+      responses:
+        "201":
+          description: Created post
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Post"
+
+  /posts/{id}:
+    get:
+      operationId: getPost
+      tags: [posts]
+      summary: Get post by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Post
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Post"
+        "404":
+          description: Not found
+    delete:
+      operationId: deletePost
+      tags: [posts]
+      summary: Delete a post
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteResult"
+
+  /posts/{id}/like:
+    post:
+      operationId: likePost
+      tags: [posts]
+      summary: Like a post
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Like result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LikeResult"
+    delete:
+      operationId: unlikePost
+      tags: [posts]
+      summary: Unlike a post
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Unlike result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LikeResult"
+
+  /posts/{id}/repost:
+    post:
+      operationId: repostPost
+      tags: [posts]
+      summary: Repost a post
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Repost result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reposted: { type: boolean }
+                required: [reposted]
+    delete:
+      operationId: unrepostPost
+      tags: [posts]
+      summary: Remove a repost
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Unrepost result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reposted: { type: boolean }
+                required: [reposted]
+
+  # ─── COMMENTS ─────────────────────────────────────────────────────────────────
+  /comments:
+    get:
+      operationId: getComments
+      tags: [comments]
+      summary: Get comments for an entity
+      parameters:
+        - name: target_type
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [post, model, paper, news_item, dataset, benchmark_battle]
+        - name: target_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          schema:
+            type: ["string", "null"]
+      responses:
+        "200":
+          description: Comments
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommentPage"
+    post:
+      operationId: createComment
+      tags: [comments]
+      summary: Create a comment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CommentInput"
+      responses:
+        "201":
+          description: Created comment
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Comment"
+
+  /comments/{id}:
+    delete:
+      operationId: deleteComment
+      tags: [comments]
+      summary: Delete a comment
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteResult"
+
+  /comments/{id}/like:
+    post:
+      operationId: likeComment
+      tags: [comments]
+      summary: Like a comment
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LikeResult"
+
+  # ─── STORIES ──────────────────────────────────────────────────────────────────
+  /stories:
+    get:
+      operationId: getStories
+      tags: [stories]
+      summary: Get active stories for feed
+      responses:
+        "200":
+          description: Stories grouped by user
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/UserStories"
+    post:
+      operationId: createStory
+      tags: [stories]
+      summary: Create a story after media upload
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StoryInput"
+      responses:
+        "201":
+          description: Created story
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Story"
+
+  /stories/upload-url:
+    post:
+      operationId: getStoryUploadUrl
+      tags: [stories]
+      summary: Get presigned upload URL for story media
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StoryUploadUrlInput"
+      responses:
+        "200":
+          description: Upload URL
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoryUploadResult"
+
+  /stories/{id}/view:
+    post:
+      operationId: viewStory
+      tags: [stories]
+      summary: Record a story view
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ViewResult"
+
+  /stories/{id}/viewers:
+    get:
+      operationId: getStoryViewers
+      tags: [stories]
+      summary: Get story viewers (author only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Viewers
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/StoryViewer"
+
+  # ─── MODELS ──────────────────────────────────────────────────────────────────
+  /models:
+    get:
+      operationId: getModels
+      tags: [models]
+      summary: List community models
+      parameters:
+        - name: task
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [newest, most_starred, best_rated, most_used]
+            default: newest
+        - name: cursor
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: q
+          in: query
+          schema:
+            type: ["string", "null"]
+      responses:
+        "200":
+          description: Models
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelPage"
+
+  /models/{id}:
+    get:
+      operationId: getModel
+      tags: [models]
+      summary: Get model by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Model
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Model"
+        "404":
+          description: Not found
+
+  /models/{id}/star:
+    post:
+      operationId: starModel
+      tags: [models]
+      summary: Star / unstar a model
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Star result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StarResult"
+
+  /models/{id}/rate:
+    post:
+      operationId: rateModel
+      tags: [models]
+      summary: Rate a model (1-5 stars)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ModelRateInput"
+      responses:
+        "200":
+          description: Rating result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RatingResult"
+
+  /models/{id}/inference:
+    post:
+      operationId: runModelInference
+      tags: [models]
+      summary: Run inference on a model (proxied to SOTA Node, streaming)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InferenceInput"
+      responses:
+        "200":
+          description: Streaming inference output (text/event-stream)
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /models/trending:
+    get:
+      operationId: getTrendingModels
+      tags: [models]
+      summary: Get trending models this week
+      responses:
+        "200":
+          description: Trending models
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Model"
+
+  /models/submit:
+    post:
+      operationId: submitUserModel
+      tags: [models]
+      summary: Submit custom model with API endpoint
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserModelInput"
+      responses:
+        "201":
+          description: Model submitted successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserModelResponse"
+        "400":
+          description: Validation error
+
+  /users/{username}/models:
+    get:
+      operationId: getUserModels
+      tags: [models]
+      summary: Get user's submitted models
+      parameters:
+        - name: username
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: User's models
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/UserModel"
+
+  # ─── SOTA NODE INTEGRATION ─────────────────────────────────────────────────
+  /sota-node/connect:
+    post:
+      operationId: connectSotaNode
+      tags: [sota]
+      summary: Connect SOTA Node API key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SotaNodeConnectInput"
+      responses:
+        "200":
+          description: Models available on SOTA Node
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SotaNodeModel"
+
+  /sota-node/models:
+    get:
+      operationId: getSotaNodeModels
+      tags: [sota]
+      summary: List user's SOTA Node models
+      responses:
+        "200":
+          description: SOTA Node models
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SotaNodeModel"
+
+  /sota-node/import:
+    post:
+      operationId: importSotaNodeModels
+      tags: [sota]
+      summary: Import selected SOTA Node models to Synapse
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SotaNodeImportInput"
+      responses:
+        "200":
+          description: Import result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportResult"
+
+  /sota-node/sync:
+    post:
+      operationId: syncSotaNodeModels
+      tags: [sota]
+      summary: Re-sync SOTA Node model list
+      responses:
+        "200":
+          description: Synced models
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SotaNodeModel"
+
+  # ─── BENCHMARKS ───────────────────────────────────────────────────────────────
+  /benchmarks/battle/start:
+    post:
+      operationId: startBenchmarkBattle
+      tags: [benchmarks]
+      summary: Start a benchmark battle
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BenchmarkBattleInput"
+      responses:
+        "200":
+          description: Battle started
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BenchmarkBattle"
+
+  /benchmarks/battle/{id}:
+    get:
+      operationId: getBenchmarkBattle
+      tags: [benchmarks]
+      summary: Get benchmark battle result
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Battle result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BenchmarkBattle"
+
+  /benchmarks/battle/{id}/publish:
+    post:
+      operationId: publishBenchmarkBattle
+      tags: [benchmarks]
+      summary: Publish benchmark result as a feed post
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Published post
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Post"
+
+  /benchmarks/my-battles:
+    get:
+      operationId: getMyBenchmarkBattles
+      tags: [benchmarks]
+      summary: Get current user's benchmark battles
+      responses:
+        "200":
+          description: Battles list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/BenchmarkBattle"
+
+  # ─── PAPERS ───────────────────────────────────────────────────────────────────
+  /papers:
+    get:
+      operationId: getPapers
+      tags: [papers]
+      summary: Get papers feed
+      parameters:
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [newest, most_liked, most_discussed]
+            default: newest
+        - name: category
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: cursor
+          in: query
+          schema:
+            type: ["string", "null"]
+      responses:
+        "200":
+          description: Papers
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaperPage"
+
+  /papers/import:
+    post:
+      operationId: importPaper
+      tags: [papers]
+      summary: Import a paper from ArXiv URL
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PaperImportInput"
+      responses:
+        "201":
+          description: Imported paper
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Paper"
+
+  /papers/{id}:
+    get:
+      operationId: getPaper
+      tags: [papers]
+      summary: Get paper by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Paper
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Paper"
+
+  /papers/{id}/scaffold:
+    post:
+      operationId: generatePaperScaffold
+      tags: [papers]
+      summary: Generate Python code scaffold from paper (AI-powered)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Generated code scaffold
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CodeScaffold"
+
+  # ─── NEWS ─────────────────────────────────────────────────────────────────────
+  /news:
+    get:
+      operationId: getNews
+      tags: [news]
+      summary: Get AI news feed
+      parameters:
+        - name: category
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [newest, most_liked, most_discussed]
+            default: newest
+        - name: cursor
+          in: query
+          schema:
+            type: ["string", "null"]
+      responses:
+        "200":
+          description: News items
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NewsPage"
+
+  /news/{id}/like:
+    post:
+      operationId: likeNewsItem
+      tags: [news]
+      summary: Like a news item
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Like result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LikeResult"
+
+  /news/refresh:
+    post:
+      operationId: refreshNews
+      tags: [news]
+      summary: Trigger RSS fetch and Groq summarization (dev/admin)
+      responses:
+        "200":
+          description: Refresh result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RefreshResult"
+
+  # ─── DATASETS ─────────────────────────────────────────────────────────────────
+  /datasets:
+    get:
+      operationId: getDatasets
+      tags: [datasets]
+      summary: Get HuggingFace datasets
+      parameters:
+        - name: task
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: language
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [hf_likes, synapse_comments, size]
+            default: hf_likes
+        - name: cursor
+          in: query
+          schema:
+            type: ["string", "null"]
+      responses:
+        "200":
+          description: Datasets
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DatasetPage"
+
+  /datasets/{id}:
+    get:
+      operationId: getDataset
+      tags: [datasets]
+      summary: Get dataset by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Dataset
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Dataset"
+
+  /datasets/{id}/preview:
+    get:
+      operationId: getDatasetPreview
+      tags: [datasets]
+      summary: Get dataset preview rows
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Preview rows
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DatasetPreview"
+
+  # ─── MESSAGES ─────────────────────────────────────────────────────────────────
+  /messages/conversations:
+    get:
+      operationId: getConversations
+      tags: [messages]
+      summary: List conversations
+      responses:
+        "200":
+          description: Conversations
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Conversation"
+    post:
+      operationId: createConversation
+      tags: [messages]
+      summary: Start or get conversation with a user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConversationInput"
+      responses:
+        "200":
+          description: Conversation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Conversation"
+
+  /messages/conversations/{id}/messages:
+    get:
+      operationId: getMessages
+      tags: [messages]
+      summary: Get messages in a conversation
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          schema:
+            type: ["string", "null"]
+      responses:
+        "200":
+          description: Messages
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessagePage"
+    post:
+      operationId: sendMessage
+      tags: [messages]
+      summary: Send a message
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MessageInput"
+      responses:
+        "201":
+          description: Sent message
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+
+  # ─── NOTIFICATIONS ────────────────────────────────────────────────────────────
+  /notifications:
+    get:
+      operationId: getNotifications
+      tags: [notifications]
+      summary: Get notifications
+      parameters:
+        - name: cursor
+          in: query
+          schema:
+            type: ["string", "null"]
+      responses:
+        "200":
+          description: Notifications
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationPage"
+
+  /notifications/read-all:
+    post:
+      operationId: markAllNotificationsRead
+      tags: [notifications]
+      summary: Mark all notifications as read
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteResult"
+
+  /notifications/{id}/read:
+    post:
+      operationId: markNotificationRead
+      tags: [notifications]
+      summary: Mark a notification as read
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteResult"
+
+  /notifications/unread-count:
+    get:
+      operationId: getUnreadNotificationCount
+      tags: [notifications]
+      summary: Get unread notification count
+      responses:
+        "200":
+          description: Count
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UnreadCount"
+
+  # ─── ROOMS ────────────────────────────────────────────────────────────────────
+  /rooms:
+    get:
+      operationId: getRooms
+      tags: [rooms]
+      summary: Get live training rooms
+      responses:
+        "200":
+          description: Rooms
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/TrainingRoom"
+    post:
+      operationId: createRoom
+      tags: [rooms]
+      summary: Create a live training room
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TrainingRoomInput"
+      responses:
+        "201":
+          description: Created room
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TrainingRoom"
+
+  /rooms/{id}:
+    get:
+      operationId: getRoom
+      tags: [rooms]
+      summary: Get room by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Room
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TrainingRoom"
+    patch:
+      operationId: updateRoom
+      tags: [rooms]
+      summary: Update room (host only — update metrics, end room)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TrainingRoomUpdate"
+      responses:
+        "200":
+          description: Updated room
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TrainingRoom"
+
+  # ─── SEARCH ────────────────────────────────────────────────────────────────────
+  /search:
+    get:
+      operationId: search
+      tags: [search]
+      summary: Full-text search across models, users, papers, datasets
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum: [all, models, users, papers, datasets]
+            default: all
+      responses:
+        "200":
+          description: Search results
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchResults"
+
+  # ─── STORAGE ───────────────────────────────────────────────────────────────────
+  /storage/uploads/request-url:
+    post:
+      operationId: requestUploadUrl
+      tags: [storage]
+      summary: Request a presigned upload URL
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RequestUploadUrlInput"
+      responses:
+        "200":
+          description: Presigned upload URL
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadUrlResult"
+
+components:
+  schemas:
+    HealthStatus:
+      type: object
+      properties:
+        status:
+          type: string
+      required: [status]
+
+    # ── Users ──────────────────────────────────────────────────────────────────
+    User:
+      type: object
+      properties:
+        id:           { type: string }
+        username:     { type: string }
+        displayName:  { type: ["string", "null"] }
+        bio:          { type: ["string", "null"] }
+        avatarUrl:    { type: ["string", "null"] }
+        coverUrl:     { type: ["string", "null"] }
+        specialization: { type: array, items: { type: string } }
+        githubUrl:    { type: ["string", "null"] }
+        hfUsername:   { type: ["string", "null"] }
+        isVerified:   { type: boolean }
+        reputationScore: { type: integer }
+        followerCount: { type: integer }
+        followingCount: { type: integer }
+        modelCount:   { type: integer }
+        createdAt:    { type: string }
+      required: [id, username, isVerified, reputationScore, followerCount, followingCount, modelCount, createdAt]
+
+    UserProfile:
+      allOf:
+        - $ref: "#/components/schemas/User"
+        - type: object
+          properties:
+            isFollowing: { type: boolean }
+            benchmarkWins: { type: integer }
+
+    UserStats:
+      type: object
+      properties:
+        totalPosts:    { type: integer }
+        totalModels:   { type: integer }
+        totalLikes:    { type: integer }
+        benchmarkWins: { type: integer }
+        totalFollowers: { type: integer }
+        reputationScore: { type: integer }
+      required: [totalPosts, totalModels, totalLikes, benchmarkWins, totalFollowers, reputationScore]
+
+    UserSyncInput:
+      type: object
+      properties:
+        clerkId:     { type: string }
+        email:       { type: string }
+        username:    { type: string }
+        displayName: { type: ["string", "null"] }
+        avatarUrl:   { type: ["string", "null"] }
+      required: [clerkId, email, username]
+
+    ProfileUpdate:
+      type: object
+      properties:
+        displayName:        { type: ["string", "null"] }
+        bio:                { type: ["string", "null"] }
+        avatarUrl:          { type: ["string", "null"] }
+        coverUrl:           { type: ["string", "null"] }
+        specialization:     { type: array, items: { type: string } }
+        githubUrl:          { type: ["string", "null"] }
+        hfUsername:         { type: ["string", "null"] }
+        huggingfaceUrl:     { type: ["string", "null"] }
+        huggingfaceApiKey:  { type: ["string", "null"] }
+        websiteUrl:         { type: ["string", "null"] }
+        statusEmoji:        { type: ["string", "null"] }
+        statusText:         { type: ["string", "null"] }
+
+    FollowResult:
+      type: object
+      properties:
+        following: { type: boolean }
+      required: [following]
+
+    # ── Posts ──────────────────────────────────────────────────────────────────
+    Post:
+      type: object
+      properties:
+        id:          { type: string }
+        authorId:    { type: string }
+        author:      { $ref: "#/components/schemas/User" }
+        postType:    { type: string }
+        content:     { type: string }
+        modelId:     { type: ["string", "null"] }
+        model:       { $ref: "#/components/schemas/Model" }
+        paperId:     { type: ["string", "null"] }
+        paper:       { $ref: "#/components/schemas/Paper" }
+        benchmarkBattleId: { type: ["string", "null"] }
+        benchmarkBattle: { $ref: "#/components/schemas/BenchmarkBattle" }
+        imageUrl:    { type: ["string", "null"] }
+        tags:        { type: array, items: { type: string } }
+        likeCount:   { type: integer }
+        commentCount: { type: integer }
+        repostsCount: { type: integer }
+        viewCount:   { type: integer }
+        isLiked:     { type: boolean }
+        isReposted:  { type: boolean }
+        createdAt:   { type: string }
+      required: [id, authorId, postType, content, likeCount, commentCount, repostsCount, viewCount, isLiked, isReposted, createdAt]
+
+    PostInput:
+      type: object
+      properties:
+        postType:    { type: string }
+        content:     { type: string }
+        modelId:     { type: ["string", "null"] }
+        paperId:     { type: ["string", "null"] }
+        imageUrl:    { type: ["string", "null"] }
+        tags:        { type: array, items: { type: string } }
+      required: [postType, content]
+
+    PostPage:
+      type: object
+      properties:
+        items:      { type: array, items: { $ref: "#/components/schemas/Post" } }
+        nextCursor: { type: ["string", "null"] }
+      required: [items]
+
+    # ── Comments ───────────────────────────────────────────────────────────────
+    Comment:
+      type: object
+      properties:
+        id:              { type: string }
+        authorId:        { type: string }
+        author:          { $ref: "#/components/schemas/User" }
+        content:         { type: string }
+        parentCommentId: { type: ["string", "null"] }
+        replies:         { type: array, items: { $ref: "#/components/schemas/Comment" } }
+        likeCount:       { type: integer }
+        isLiked:         { type: boolean }
+        createdAt:       { type: string }
+      required: [id, authorId, content, likeCount, isLiked, createdAt]
+
+    CommentInput:
+      type: object
+      properties:
+        targetType:      { type: string }
+        targetId:        { type: string }
+        content:         { type: string }
+        parentCommentId: { type: ["string", "null"] }
+      required: [targetType, targetId, content]
+
+    CommentPage:
+      type: object
+      properties:
+        items:      { type: array, items: { $ref: "#/components/schemas/Comment" } }
+        nextCursor: { type: ["string", "null"] }
+        total:      { type: integer }
+      required: [items, total]
+
+    # ── Stories ────────────────────────────────────────────────────────────────
+    Story:
+      type: object
+      properties:
+        id:           { type: string }
+        authorId:     { type: string }
+        author:       { $ref: "#/components/schemas/User" }
+        storyType:    { type: string }
+        mediaUrl:     { type: ["string", "null"] }
+        mediaType:    { type: ["string", "null"] }
+        caption:      { type: ["string", "null"] }
+        lossCurve:    { type: ["string", "null"] }
+        modelId:      { type: ["string", "null"] }
+        viewCount:    { type: integer }
+        isExpired:    { type: boolean }
+        expiresAt:    { type: string }
+        createdAt:    { type: string }
+      required: [id, authorId, storyType, viewCount, isExpired, expiresAt, createdAt]
+
+    UserStories:
+      type: object
+      properties:
+        user:    { $ref: "#/components/schemas/User" }
+        stories: { type: array, items: { $ref: "#/components/schemas/Story" } }
+        hasUnviewed: { type: boolean }
+      required: [user, stories, hasUnviewed]
+
+    StoryInput:
+      type: object
+      properties:
+        storyType: { type: string }
+        mediaUrl:  { type: ["string", "null"] }
+        mediaType: { type: ["string", "null"] }
+        caption:   { type: ["string", "null"] }
+        lossCurve: { type: ["string", "null"] }
+        modelId:   { type: ["string", "null"] }
+      required: [storyType]
+
+    StoryUploadUrlInput:
+      type: object
+      properties:
+        mimeType: { type: string }
+      required: [mimeType]
+
+    StoryUploadResult:
+      type: object
+      properties:
+        uploadUrl: { type: string }
+        publicUrl: { type: string }
+      required: [uploadUrl, publicUrl]
+
+    StoryViewer:
+      type: object
+      properties:
+        user:     { $ref: "#/components/schemas/User" }
+        viewedAt: { type: string }
+      required: [user, viewedAt]
+
+    ViewResult:
+      type: object
+      properties:
+        viewed: { type: boolean }
+      required: [viewed]
+
+    # ── Models ─────────────────────────────────────────────────────────────────
+    Model:
+      type: object
+      properties:
+        id:               { type: string }
+        authorId:         { type: string }
+        author:           { $ref: "#/components/schemas/User" }
+        name:             { type: string }
+        displayName:      { type: ["string", "null"] }
+        description:      { type: ["string", "null"] }
+        architecture:     { type: ["string", "null"] }
+        taskType:         { type: array, items: { type: string } }
+        parameterCount:   { type: ["integer", "null"] }
+        sotaNodeDeployed: { type: boolean }
+        sotaNodeApiEndpoint: { type: ["string", "null"] }
+        hfModelId:        { type: ["string", "null"] }
+        inputExample:     { type: ["string", "null"] }
+        outputExample:    { type: ["string", "null"] }
+        license:          { type: string }
+        starCount:        { type: integer }
+        forkCount:        { type: integer }
+        commentCount:     { type: integer }
+        avgRating:        { type: number }
+        ratingCount:      { type: integer }
+        tags:             { type: array, items: { type: string } }
+        isStarred:        { type: boolean }
+        myRating:         { type: ["integer", "null"] }
+        createdAt:        { type: string }
+      required: [id, authorId, name, taskType, license, starCount, forkCount, commentCount, avgRating, ratingCount, isStarred, createdAt]
+
+    ModelPage:
+      type: object
+      properties:
+        items:      { type: array, items: { $ref: "#/components/schemas/Model" } }
+        nextCursor: { type: ["string", "null"] }
+        total:      { type: integer }
+      required: [items, total]
+
+    ModelRateInput:
+      type: object
+      properties:
+        rating: { type: integer, minimum: 1, maximum: 5 }
+      required: [rating]
+
+    RatingResult:
+      type: object
+      properties:
+        avgRating:   { type: number }
+        ratingCount: { type: integer }
+        myRating:    { type: integer }
+      required: [avgRating, ratingCount, myRating]
+
+    InferenceInput:
+      type: object
+      properties:
+        prompt:    { type: string }
+        maxTokens: { type: integer, default: 512 }
+      required: [prompt]
+
+    StarResult:
+      type: object
+      properties:
+        starred:   { type: boolean }
+        starCount: { type: integer }
+      required: [starred, starCount]
+
+    # ── SOTA Node ──────────────────────────────────────────────────────────────
+    SotaNodeModel:
+      type: object
+      properties:
+        id:              { type: string }
+        name:            { type: string }
+        displayName:     { type: ["string", "null"] }
+        taskType:        { type: array, items: { type: string } }
+        parameterCount:  { type: ["integer", "null"] }
+        status:          { type: string }
+        inferenceEndpoint: { type: ["string", "null"] }
+        alreadyImported: { type: boolean }
+        createdAt:       { type: string }
+      required: [id, name, taskType, status, alreadyImported, createdAt]
+
+    SotaNodeConnectInput:
+      type: object
+      properties:
+        apiKey: { type: string }
+      required: [apiKey]
+
+    SotaNodeImportInput:
+      type: object
+      properties:
+        modelIds: { type: array, items: { type: string } }
+      required: [modelIds]
+
+    ImportResult:
+      type: object
+      properties:
+        imported: { type: integer }
+        models:   { type: array, items: { $ref: "#/components/schemas/Model" } }
+      required: [imported, models]
+
+    # ── Benchmarks ─────────────────────────────────────────────────────────────
+    BenchmarkBattle:
+      type: object
+      properties:
+        id:                   { type: string }
+        challengerId:         { type: string }
+        challenger:           { $ref: "#/components/schemas/User" }
+        challengerModelId:    { type: string }
+        challengerModel:      { $ref: "#/components/schemas/Model" }
+        opponentModelName:    { type: string }
+        opponentModelSource:  { type: string }
+        benchmarkName:        { type: string }
+        testPrompt:           { type: string }
+        challengerOutput:     { type: ["string", "null"] }
+        opponentOutput:       { type: ["string", "null"] }
+        challengerScore:      { type: ["number", "null"] }
+        opponentScore:        { type: ["number", "null"] }
+        winner:               { type: ["string", "null"] }
+        judgeReasoning:       { type: ["string", "null"] }
+        metricsDetail:        { type: ["string", "null"] }
+        status:               { type: string }
+        publishedAsPost:      { type: boolean }
+        createdAt:            { type: string }
+      required: [id, challengerId, challengerModelId, opponentModelName, opponentModelSource, benchmarkName, testPrompt, status, publishedAsPost, createdAt]
+
+    BenchmarkBattleInput:
+      type: object
+      properties:
+        myModelId:          { type: string }
+        opponentModelName:  { type: string }
+        opponentModelSource: { type: string }
+        opponentModelEndpoint: { type: ["string", "null"] }
+        benchmarkName:      { type: string }
+        testPrompt:         { type: string }
+      required: [myModelId, opponentModelName, opponentModelSource, benchmarkName, testPrompt]
+
+    # ── Papers ─────────────────────────────────────────────────────────────────
+    Paper:
+      type: object
+      properties:
+        id:            { type: string }
+        arxivId:       { type: ["string", "null"] }
+        arxivUrl:      { type: ["string", "null"] }
+        title:         { type: string }
+        authors:       { type: array, items: { type: string } }
+        abstract:      { type: ["string", "null"] }
+        publishedDate: { type: ["string", "null"] }
+        category:      { type: array, items: { type: string } }
+        hfLink:        { type: ["string", "null"] }
+        githubLink:    { type: ["string", "null"] }
+        synapseSummary: { type: ["string", "null"] }
+        voteCount:     { type: integer }
+        commentCount:  { type: integer }
+        likeCount:     { type: integer }
+        isLiked:       { type: boolean }
+        addedBy:       { $ref: "#/components/schemas/User" }
+        userNote:      { type: ["string", "null"] }
+        createdAt:     { type: string }
+      required: [id, title, authors, category, voteCount, commentCount, likeCount, isLiked, createdAt]
+
+    PaperPage:
+      type: object
+      properties:
+        items:      { type: array, items: { $ref: "#/components/schemas/Paper" } }
+        nextCursor: { type: ["string", "null"] }
+      required: [items]
+
+    PaperImportInput:
+      type: object
+      properties:
+        arxivUrl: { type: string }
+        userNote: { type: string, minLength: 20 }
+      required: [arxivUrl, userNote]
+
+    CodeScaffold:
+      type: object
+      properties:
+        code:     { type: string }
+        language: { type: string }
+        title:    { type: string }
+      required: [code, language, title]
+
+    # ── News ───────────────────────────────────────────────────────────────────
+    NewsItem:
+      type: object
+      properties:
+        id:           { type: string }
+        sourceName:   { type: string }
+        sourceUrl:    { type: ["string", "null"] }
+        originalUrl:  { type: string }
+        title:        { type: string }
+        shortSummary: { type: ["string", "null"] }
+        fullSummary:  { type: ["string", "null"] }
+        imageUrl:     { type: ["string", "null"] }
+        publishedAt:  { type: ["string", "null"] }
+        category:     { type: array, items: { type: string } }
+        likeCount:    { type: integer }
+        commentCount: { type: integer }
+        isLiked:      { type: boolean }
+        fetchedAt:    { type: string }
+      required: [id, sourceName, originalUrl, title, category, likeCount, commentCount, isLiked, fetchedAt]
+
+    NewsPage:
+      type: object
+      properties:
+        items:      { type: array, items: { $ref: "#/components/schemas/NewsItem" } }
+        nextCursor: { type: ["string", "null"] }
+      required: [items]
+
+    RefreshResult:
+      type: object
+      properties:
+        fetched:    { type: integer }
+        imported:   { type: integer }
+      required: [fetched, imported]
+
+    # ── Datasets ───────────────────────────────────────────────────────────────
+    Dataset:
+      type: object
+      properties:
+        id:            { type: string }
+        hfDatasetId:   { type: string }
+        name:          { type: string }
+        description:   { type: ["string", "null"] }
+        taskType:      { type: array, items: { type: string } }
+        language:      { type: array, items: { type: string } }
+        sizeMb:        { type: ["number", "null"] }
+        rowCount:      { type: ["integer", "null"] }
+        format:        { type: ["string", "null"] }
+        license:       { type: ["string", "null"] }
+        authorName:    { type: ["string", "null"] }
+        hfLikes:       { type: integer }
+        hfDownloads:   { type: integer }
+        tags:          { type: array, items: { type: string } }
+        synapseCommentCount: { type: integer }
+        lastSyncedAt:  { type: string }
+      required: [id, hfDatasetId, name, taskType, language, hfLikes, hfDownloads, tags, synapseCommentCount, lastSyncedAt]
+
+    DatasetPage:
+      type: object
+      properties:
+        items:      { type: array, items: { $ref: "#/components/schemas/Dataset" } }
+        nextCursor: { type: ["string", "null"] }
+      required: [items]
+
+    DatasetPreview:
+      type: object
+      properties:
+        columns: { type: array, items: { type: string } }
+        rows:    { type: array, items: { type: object } }
+      required: [columns, rows]
+
+    # ── Messages ───────────────────────────────────────────────────────────────
+    Message:
+      type: object
+      properties:
+        id:             { type: string }
+        conversationId: { type: string }
+        senderId:       { type: string }
+        sender:         { $ref: "#/components/schemas/User" }
+        content:        { type: ["string", "null"] }
+        messageType:    { type: string }
+        attachmentData: { type: ["string", "null"] }
+        isRead:         { type: boolean }
+        createdAt:      { type: string }
+      required: [id, conversationId, senderId, messageType, isRead, createdAt]
+
+    MessageInput:
+      type: object
+      properties:
+        content:        { type: ["string", "null"] }
+        messageType:    { type: string, default: text }
+        attachmentData: { type: ["string", "null"] }
+      required: [messageType]
+
+    MessagePage:
+      type: object
+      properties:
+        items:      { type: array, items: { $ref: "#/components/schemas/Message" } }
+        nextCursor: { type: ["string", "null"] }
+      required: [items]
+
+    Conversation:
+      type: object
+      properties:
+        id:             { type: string }
+        participants:   { type: array, items: { $ref: "#/components/schemas/User" } }
+        lastMessage:    { $ref: "#/components/schemas/Message" }
+        lastMessageAt:  { type: ["string", "null"] }
+        unreadCount:    { type: integer }
+        createdAt:      { type: string }
+      required: [id, participants, unreadCount, createdAt]
+
+    ConversationInput:
+      type: object
+      properties:
+        recipientId: { type: string }
+      required: [recipientId]
+
+    # ── Notifications ──────────────────────────────────────────────────────────
+    Notification:
+      type: object
+      properties:
+        id:         { type: string }
+        recipientId: { type: string }
+        senderId:   { type: ["string", "null"] }
+        sender:     { $ref: "#/components/schemas/User" }
+        notifType:  { type: string }
+        entityType: { type: ["string", "null"] }
+        entityId:   { type: ["string", "null"] }
+        message:    { type: string }
+        isRead:     { type: boolean }
+        createdAt:  { type: string }
+      required: [id, recipientId, notifType, message, isRead, createdAt]
+
+    NotificationPage:
+      type: object
+      properties:
+        items:      { type: array, items: { $ref: "#/components/schemas/Notification" } }
+        nextCursor: { type: ["string", "null"] }
+      required: [items]
+
+    UnreadCount:
+      type: object
+      properties:
+        count: { type: integer }
+      required: [count]
+
+    # ── Training Rooms ─────────────────────────────────────────────────────────
+    TrainingRoom:
+      type: object
+      properties:
+        id:              { type: string }
+        hostId:          { type: string }
+        host:            { $ref: "#/components/schemas/User" }
+        title:           { type: string }
+        modelBeingTrained: { type: ["string", "null"] }
+        framework:       { type: ["string", "null"] }
+        currentEpoch:    { type: integer }
+        totalEpochs:     { type: ["integer", "null"] }
+        currentLoss:     { type: ["number", "null"] }
+        bestLoss:        { type: ["number", "null"] }
+        status:          { type: string }
+        viewerCount:     { type: integer }
+        config:          { type: ["string", "null"] }
+        startedAt:       { type: string }
+        endedAt:         { type: ["string", "null"] }
+      required: [id, hostId, title, currentEpoch, status, viewerCount, startedAt]
+
+    TrainingRoomInput:
+      type: object
+      properties:
+        title:           { type: string }
+        modelBeingTrained: { type: ["string", "null"] }
+        framework:       { type: ["string", "null"] }
+        totalEpochs:     { type: ["integer", "null"] }
+        config:          { type: ["string", "null"] }
+      required: [title]
+
+    TrainingRoomUpdate:
+      type: object
+      properties:
+        currentEpoch:  { type: ["integer", "null"] }
+        currentLoss:   { type: ["number", "null"] }
+        bestLoss:      { type: ["number", "null"] }
+        status:        { type: ["string", "null"] }
+        viewerCount:   { type: ["integer", "null"] }
+
+    # ── Search ─────────────────────────────────────────────────────────────────
+    SearchResults:
+      type: object
+      properties:
+        models:   { type: array, items: { $ref: "#/components/schemas/Model" } }
+        users:    { type: array, items: { $ref: "#/components/schemas/User" } }
+        papers:   { type: array, items: { $ref: "#/components/schemas/Paper" } }
+        datasets: { type: array, items: { $ref: "#/components/schemas/Dataset" } }
+      required: [models, users, papers, datasets]
+
+    # ── Utility ────────────────────────────────────────────────────────────────
+    DeleteResult:
+      type: object
+      properties:
+        success: { type: boolean }
+      required: [success]
+
+    LikeResult:
+      type: object
+      properties:
+        liked:     { type: boolean }
+        likeCount: { type: integer }
+      required: [liked, likeCount]
+
+    RequestUploadUrlInput:
+      type: object
+      properties:
+        filename:    { type: string }
+        contentType: { type: string }
+      required: [filename, contentType]
+
+    UserModelInput:
+      type: object
+      properties:
+        name:                  { type: string, description: "Model name (e.g., 'My LLM Fine-tune')" }
+        description:           { type: string, description: "Detailed description of the model" }
+        apiUrl:                { type: string, description: "API endpoint URL (e.g., https://api.example.com/v1/completions)" }
+        apiKey:                { type: string, description: "API key for authentication (will be securely stored)" }
+        rateLimitPerMinute:    { type: integer, description: "Max requests per minute (default 60)" }
+        rateLimitPerHour:      { type: integer, description: "Max requests per hour (default 3600)" }
+      required: [name, description, apiUrl]
+
+    ModelCapabilities:
+      type: object
+      properties:
+        quantization:      { type: string, enum: ["4-bit", "8-bit", "16-bit", "fp32", "mixed"], description: "Model quantization format" }
+        contextLength:     { type: integer, description: "Maximum context length in tokens" }
+        maxTokens:         { type: integer, description: "Maximum tokens the model can generate" }
+        supportedFormats:  { type: array, items: { type: string }, description: "Supported output formats" }
+
+    RateLimitConfig:
+      type: object
+      properties:
+        requestsPerMinute:   { type: integer }
+        requestsPerHour:     { type: integer }
+        concurrentRequests:  { type: integer }
+
+    UserModel:
+      type: object
+      properties:
+        id:                    { type: integer }
+        name:                  { type: string }
+        description:           { type: string }
+        baseModel:             { type: string, description: "Detected base model (e.g., llama-2-7b)" }
+        capabilities:          { $ref: "#/components/schemas/ModelCapabilities" }
+        rateLimitConfig:       { $ref: "#/components/schemas/RateLimitConfig" }
+        apiValidationStatus:   { type: string, enum: ["pending", "valid", "invalid"] }
+        createdAt:             { type: string }
+      required: [id, name, description, baseModel]
+
+    UserModelResponse:
+      type: object
+      properties:
+        id:                  { type: integer }
+        name:                { type: string }
+        description:         { type: string }
+        baseModel:           { type: string, description: "Auto-detected base model" }
+        capabilities:        { $ref: "#/components/schemas/ModelCapabilities" }
+        rateLimitConfig:     { $ref: "#/components/schemas/RateLimitConfig" }
+        message:             { type: string }
+      required: [id, name, baseModel, capabilities]
+
+    UploadUrlResult:
+      type: object
+      properties:
+        uploadUrl:  { type: string }
+        objectPath: { type: string }
+      required: [uploadUrl, objectPath]

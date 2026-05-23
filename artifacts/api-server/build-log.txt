@@ -1,0 +1,15 @@
+﻿node : 
+At line:1 char:366
++ ... ubstring(0,40))..."; node artifacts/api-server/build.mjs 2>&1 | Out-F ...
++                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  artifacts\api-server\dist\index.mjs                   2.3mb
+  artifacts\api-server\dist\pino-worker.mjs           153.1kb
+  artifacts\api-server\dist\pino-file.mjs             141.7kb
+  artifacts\api-server\dist\pino-pretty.mjs           114.1kb
+  artifacts\api-server\dist\thread-stream-worker.mjs    7.3kb
+  ...and 5 more output files...
+
+Done in 671ms

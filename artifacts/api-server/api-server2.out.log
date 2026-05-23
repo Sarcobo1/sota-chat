@@ -1,0 +1,17 @@
+
+
+>>> API SERVER STARTED ON PORT: 5000 <<<
+
+
+[18:15:18.102] [32mINFO[39m (18448): [36mStarting news sync...[39m
+[18:15:18.135] [32mINFO[39m (18448): [36mServer listening[39m
+    [35mport[39m: 5000
+[18:15:18.777] [32mINFO[39m (18448): [36mSuccessfully parsed RSS feed[39m
+    [35mfeedUrl[39m: "https://techcrunch.com/category/artificial-intelligence/feed/"
+    [35mitemCount[39m: 20
+[18:16:06.705] [33mWARN[39m (18448): [36mRSS feed returned non-200 status[39m
+    [35mfeedUrl[39m: "https://www.theverge.com/ai-artificial-intelligence/rss/index.xml"
+    [35mstatus[39m: 404
+[18:16:08.101] [32mINFO[39m (18448): [36mSuccessfully parsed RSS feed[39m
+    [35mfeedUrl[39m: "https://openai.com/news/rss.xml"
+    [35mitemCount[39m: 966

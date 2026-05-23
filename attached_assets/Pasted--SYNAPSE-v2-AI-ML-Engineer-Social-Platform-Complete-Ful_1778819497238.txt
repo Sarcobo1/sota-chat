@@ -1,0 +1,1328 @@
+# SYNAPSE v2 — AI/ML Engineer Social Platform
+## Complete Full-Stack Build Prompt for AI Coding Agent
+
+---
+
+## VISION
+
+Build **Synapse** — the world's first social platform designed exclusively for AI/ML engineers.
+It merges GitHub (model repos), Instagram (stories), Telegram (live rooms), and X/Twitter (feed + comments) — but does things **none of them can do**.
+
+**Sister platform:** SOTA Node (fine-tuning + deployment engine). Synapse is its **media and social layer**. Models deployed on SOTA Node appear on Synapse instantly. Users bring their SOTA Node API key and their model lives in the Synapse community.
+
+**Design philosophy:** iPhone-level polish. Every screen feels like a native Apple app — smooth 60fps GSAP animations, spring physics, haptic-like micro-interactions, generous white space, frosted glass surfaces on dark backgrounds. Not a dev tool. A premium product.
+
+---
+
+## TECH STACK
+
+### Frontend
+- **Framework:** Next.js 14 (App Router) + TypeScript
+- **Styling:** Tailwind CSS + custom CSS variables
+- **Animations:** GSAP (ScrollTrigger, gsap.to, spring easing) + Framer Motion for React components
+- **Charts:** Recharts (loss curves, benchmark bars)
+- **Graph:** D3.js (citation graph)
+- **Icons:** Lucide React + custom SVG
+
+### Backend
+- **API:** Next.js API Routes + Node.js edge functions
+- **Database:** PostgreSQL via Supabase (RLS enabled on all tables)
+- **Auth:** Supabase Auth (email + GitHub OAuth)
+- **Realtime:** Supabase Realtime (live training rooms, notifications, DMs)
+- **Storage:** **Backblaze B2** (stories media, avatars, covers, dataset previews)
+- **Queue:** Inngest (RSS cron jobs, ArXiv import, HF dataset sync, story expiry)
+- **LLM summaries:** Groq API (llama-3.3-70b-versatile) — for news summaries, paper summaries
+- **Search:** PostgreSQL pg_trgm full-text search
+
+### Infrastructure
+- Frontend: Vercel
+- Backend: Render
+- DB: Supabase
+- Media: Backblaze B2 (`synapse-media` bucket, public read, signed upload URLs)
+
+---
+
+## BACKBLAZE B2 — STORIES STORAGE
+
+Stories media (images, short videos) are stored on Backblaze B2. Rules:
+
+```typescript
+// lib/b2.ts
+import { S3Client, PutObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+
+const b2 = new S3Client({
+  endpoint: process.env.B2_ENDPOINT, // e.g. https://s3.us-west-002.backblazeb2.com
+  region: process.env.B2_REGION,     // e.g. us-west-002
+  credentials: {
+    accessKeyId: process.env.B2_KEY_ID,
+    secretAccessKey: process.env.B2_APPLICATION_KEY,
+  },
+});
+
+// Upload story media
+export async function uploadStoryMedia(
+  file: Buffer,
+  mimeType: string,
+  storyId: string
+): Promise<string> {
+  const key = `stories/${storyId}/${Date.now()}.${mimeType.split("/")[1]}`;
+  await b2.send(new PutObjectCommand({
+    Bucket: process.env.B2_BUCKET_NAME,
+    Key: key,
+    Body: file,
+    ContentType: mimeType,
+  }));
+  return `${process.env.B2_PUBLIC_URL}/${key}`;
+}
+
+// Delete expired story media
+export async function deleteStoryMedia(key: string) {
+  await b2.send(new DeleteObjectCommand({
+    Bucket: process.env.B2_BUCKET_NAME,
+    Key: key,
+  }));
+}
+
+// Signed upload URL for client-side direct upload
+export async function getStoryUploadUrl(storyId: string, mimeType: string) {
+  const key = `stories/${storyId}/${Date.now()}.${mimeType.split("/")[1]}`;
+  const url = await getSignedUrl(b2, new PutObjectCommand({
+    Bucket: process.env.B2_BUCKET_NAME,
+    Key: key,
+    ContentType: mimeType,
+  }), { expiresIn: 300 });
+  return { url, key, publicUrl: `${process.env.B2_PUBLIC_URL}/${key}` };
+}
+```
+
+**Story expiry system (Inngest cron job — every hour):**
+```typescript
+// inngest/expireStories.ts
+export const expireStories = inngest.createFunction(
+  { id: "expire-stories" },
+  { cron: "0 * * * *" }, // every hour
+  async ({ step }) => {
+    // 1. Find all stories where expires_at < now()
+    const expired = await supabase
+      .from("stories")
+      .select("id, media_b2_key")
+      .lt("expires_at", new Date().toISOString())
+      .eq("is_expired", false);
+
+    // 2. Delete each from B2
+    for (const story of expired.data ?? []) {
+      if (story.media_b2_key) {
+        await deleteStoryMedia(story.media_b2_key);
+      }
+      await supabase
+        .from("stories")
+        .update({ is_expired: true, media_url: null })
+        .eq("id", story.id);
+    }
+  }
+);
+```
+
+Stories expire exactly 24 hours after creation. After expiry: media deleted from B2, story marked expired, removed from feed but kept as a record in DB.
+
+---
+
+## DATABASE SCHEMA (COMPLETE)
+
+```sql
+-- USERS
+CREATE TABLE users (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  username text UNIQUE NOT NULL,
+  display_name text,
+  bio text,
+  avatar_url text,  -- stored on B2
+  cover_url text,   -- stored on B2
+  specialization text[],  -- ['NLP','Vision','RL','Generative','MLOps']
+  github_url text,
+  hf_username text,
+  sota_node_api_key text,   -- encrypted, user provides this
+  sota_node_user_id text,
+  follower_count int DEFAULT 0,
+  following_count int DEFAULT 0,
+  model_count int DEFAULT 0,
+  is_verified boolean DEFAULT false,
+  reputation_score int DEFAULT 0,
+  created_at timestamptz DEFAULT now()
+);
+
+-- MODELS (imported from SOTA Node via API key)
+CREATE TABLE models (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  author_id uuid REFERENCES users ON DELETE CASCADE,
+  name text NOT NULL,
+  display_name text,
+  description text,
+  architecture text,
+  task_type text[],
+  parameter_count bigint,
+  sota_node_model_id text,     -- model ID from SOTA Node
+  sota_node_api_endpoint text, -- inference endpoint from SOTA Node
+  hf_model_id text,            -- optional HuggingFace fallback
+  input_example text,
+  output_example text,
+  license text DEFAULT 'MIT',
+  star_count int DEFAULT 0,
+  fork_count int DEFAULT 0,
+  comment_count int DEFAULT 0,
+  parent_model_id uuid REFERENCES models,
+  language_support text[],
+  tags text[],
+  sota_node_deployed boolean DEFAULT false,
+  avg_rating float DEFAULT 0,
+  rating_count int DEFAULT 0,
+  created_at timestamptz DEFAULT now()
+);
+
+-- MODEL RATINGS (1-5 stars)
+CREATE TABLE model_ratings (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  model_id uuid REFERENCES models ON DELETE CASCADE,
+  user_id uuid REFERENCES users ON DELETE CASCADE,
+  rating int CHECK (rating BETWEEN 1 AND 5),
+  created_at timestamptz DEFAULT now(),
+  UNIQUE (model_id, user_id)
+);
+
+-- POSTS
+CREATE TABLE posts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  author_id uuid REFERENCES users ON DELETE CASCADE,
+  post_type text CHECK (post_type IN (
+    'model','benchmark','benchmark_result','paper_import',
+    'discussion','training_summary','news_share'
+  )),
+  content text NOT NULL,
+  model_id uuid REFERENCES models,
+  paper_id uuid REFERENCES papers,
+  benchmark_battle_id uuid REFERENCES benchmark_battles,
+  image_url text,
+  tags text[],
+  like_count int DEFAULT 0,
+  comment_count int DEFAULT 0,
+  fork_count int DEFAULT 0,
+  view_count int DEFAULT 0,
+  visibility text DEFAULT 'public',
+  created_at timestamptz DEFAULT now()
+);
+
+-- COMMENTS (universal — works on posts, models, papers, news, datasets)
+CREATE TABLE comments (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  author_id uuid REFERENCES users ON DELETE CASCADE,
+  -- Attach to any entity:
+  post_id uuid REFERENCES posts ON DELETE CASCADE,
+  model_id uuid REFERENCES models ON DELETE CASCADE,
+  paper_id uuid REFERENCES papers ON DELETE CASCADE,
+  news_item_id uuid REFERENCES news_items ON DELETE CASCADE,
+  dataset_id uuid REFERENCES datasets ON DELETE CASCADE,
+  benchmark_battle_id uuid REFERENCES benchmark_battles ON DELETE CASCADE,
+  -- Comment content:
+  content text NOT NULL,
+  parent_comment_id uuid REFERENCES comments,  -- for threaded replies
+  like_count int DEFAULT 0,
+  created_at timestamptz DEFAULT now()
+);
+-- CONSTRAINT: exactly one of the foreign keys must be non-null
+ALTER TABLE comments ADD CONSTRAINT one_target CHECK (
+  (post_id IS NOT NULL)::int +
+  (model_id IS NOT NULL)::int +
+  (paper_id IS NOT NULL)::int +
+  (news_item_id IS NOT NULL)::int +
+  (dataset_id IS NOT NULL)::int +
+  (benchmark_battle_id IS NOT NULL)::int = 1
+);
+
+-- LIKES (universal)
+CREATE TABLE likes (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid REFERENCES users ON DELETE CASCADE,
+  post_id uuid REFERENCES posts ON DELETE CASCADE,
+  comment_id uuid REFERENCES comments ON DELETE CASCADE,
+  news_item_id uuid REFERENCES news_items ON DELETE CASCADE,
+  paper_id uuid REFERENCES papers ON DELETE CASCADE,
+  created_at timestamptz DEFAULT now()
+);
+
+-- STORIES
+CREATE TABLE stories (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  author_id uuid REFERENCES users ON DELETE CASCADE,
+  story_type text CHECK (story_type IN (
+    'training_run','model_release','result','news','announcement','experiment'
+  )),
+  media_url text,              -- public B2 URL (null after expiry)
+  media_b2_key text,           -- B2 key for deletion
+  media_type text,             -- 'image' | 'video'
+  caption text,
+  training_run_id uuid,
+  loss_curve jsonb,            -- [{epoch, loss, val_loss, lr}]
+  model_id uuid REFERENCES models,
+  view_count int DEFAULT 0,
+  is_expired boolean DEFAULT false,
+  expires_at timestamptz DEFAULT (now() + interval '24 hours'),
+  created_at timestamptz DEFAULT now()
+);
+
+-- STORY VIEWS
+CREATE TABLE story_views (
+  story_id uuid REFERENCES stories ON DELETE CASCADE,
+  viewer_id uuid REFERENCES users ON DELETE CASCADE,
+  viewed_at timestamptz DEFAULT now(),
+  PRIMARY KEY (story_id, viewer_id)
+);
+
+-- FOLLOWS
+CREATE TABLE follows (
+  follower_id uuid REFERENCES users ON DELETE CASCADE,
+  following_id uuid REFERENCES users ON DELETE CASCADE,
+  created_at timestamptz DEFAULT now(),
+  PRIMARY KEY (follower_id, following_id)
+);
+
+-- BENCHMARKS
+CREATE TABLE benchmarks (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  model_id uuid REFERENCES models ON DELETE CASCADE,
+  benchmark_name text,
+  score float,
+  metrics jsonb,
+  verified boolean DEFAULT false,
+  submitted_by uuid REFERENCES users,
+  created_at timestamptz DEFAULT now()
+);
+
+-- BENCHMARK BATTLES (user's model vs any online model)
+CREATE TABLE benchmark_battles (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  challenger_id uuid REFERENCES users,
+  challenger_model_id uuid REFERENCES models,
+  opponent_model_name text,          -- name of online model (not in our DB)
+  opponent_model_source text,        -- 'huggingface' | 'openai' | 'custom'
+  opponent_model_endpoint text,      -- API endpoint used
+  benchmark_name text,
+  test_prompt text,
+  challenger_output text,
+  opponent_output text,
+  challenger_score float,
+  opponent_score float,
+  winner text,                       -- 'challenger' | 'opponent' | 'tie'
+  metrics_detail jsonb,
+  status text DEFAULT 'pending',     -- pending/running/complete
+  published_as_post boolean DEFAULT false,
+  post_id uuid REFERENCES posts,
+  created_at timestamptz DEFAULT now()
+);
+
+-- PAPERS
+CREATE TABLE papers (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  arxiv_id text UNIQUE,
+  arxiv_url text,
+  title text NOT NULL,
+  authors text[],
+  abstract text,
+  published_date date,
+  category text[],
+  hf_link text,
+  github_link text,
+  synapse_summary text,         -- Groq-generated 3-sentence summary
+  vote_count int DEFAULT 0,
+  comment_count int DEFAULT 0,
+  like_count int DEFAULT 0,
+  added_by uuid REFERENCES users,
+  user_note text,               -- user's personal note when importing
+  created_at timestamptz DEFAULT now()
+);
+
+-- NEWS ITEMS (fetched from RSS, summarized by Groq)
+CREATE TABLE news_items (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  source_name text,             -- 'TechCrunch','The Verge','OpenAI Blog', etc.
+  source_url text,
+  original_url text NOT NULL,
+  title text NOT NULL,
+  short_summary text,           -- Groq 2-sentence summary
+  full_summary text,            -- Groq full summary
+  image_url text,
+  published_at timestamptz,
+  category text[],              -- ['LLM','Vision','RL','Industry','Research']
+  like_count int DEFAULT 0,
+  comment_count int DEFAULT 0,
+  fetched_at timestamptz DEFAULT now()
+);
+
+-- DATASETS (from HuggingFace most liked)
+CREATE TABLE datasets (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  hf_dataset_id text UNIQUE,
+  name text NOT NULL,
+  description text,
+  task_type text[],
+  language text[],
+  size_mb float,
+  row_count bigint,
+  format text,
+  license text,
+  author_name text,
+  hf_likes int DEFAULT 0,
+  hf_downloads int DEFAULT 0,
+  tags text[],
+  preview_data jsonb,           -- first 5 rows cached from HF
+  synapse_comment_count int DEFAULT 0,
+  last_synced_at timestamptz DEFAULT now()
+);
+
+-- DIRECT MESSAGES
+CREATE TABLE messages (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  conversation_id uuid NOT NULL,
+  sender_id uuid REFERENCES users ON DELETE CASCADE,
+  content text,
+  message_type text DEFAULT 'text',  -- 'text'|'model_card'|'paper'|'benchmark'
+  attachment_data jsonb,             -- for model/paper/benchmark shares
+  is_read boolean DEFAULT false,
+  created_at timestamptz DEFAULT now()
+);
+
+CREATE TABLE conversations (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  participant_ids uuid[],
+  last_message_at timestamptz,
+  created_at timestamptz DEFAULT now()
+);
+
+-- NOTIFICATIONS
+CREATE TABLE notifications (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  recipient_id uuid REFERENCES users ON DELETE CASCADE,
+  sender_id uuid REFERENCES users,
+  notif_type text CHECK (notif_type IN (
+    'follow','post_like','comment','model_star','model_fork',
+    'benchmark_challenge','benchmark_result','mention',
+    'story_view','message','model_imported','news_alert'
+  )),
+  entity_type text,             -- 'post','model','paper','battle', etc.
+  entity_id uuid,
+  message text,
+  is_read boolean DEFAULT false,
+  created_at timestamptz DEFAULT now()
+);
+
+-- TRAINING ROOMS
+CREATE TABLE training_rooms (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  host_id uuid REFERENCES users ON DELETE CASCADE,
+  title text NOT NULL,
+  model_being_trained text,
+  framework text,
+  current_epoch int DEFAULT 0,
+  total_epochs int,
+  current_loss float,
+  best_loss float,
+  status text DEFAULT 'live',  -- live/paused/ended
+  viewer_count int DEFAULT 0,
+  training_logs jsonb[],
+  config jsonb,
+  started_at timestamptz DEFAULT now(),
+  ended_at timestamptz
+);
+
+-- RSS FEED STATE (track what's been imported)
+CREATE TABLE rss_feed_state (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  source_name text,
+  feed_url text,
+  last_fetched_at timestamptz,
+  last_item_guid text
+);
+```
+
+---
+
+## SOTA NODE MODEL IMPORT
+
+Users connect their SOTA Node account by entering their SOTA Node API key in Settings.
+
+### Settings → SOTA Node Integration
+```typescript
+// User enters their SOTA Node API key
+// We call SOTA Node's model list endpoint
+GET https://sota-node.onrender.com/api/models
+Headers: { Authorization: `Bearer ${sota_node_api_key}` }
+
+Response: [
+  {
+    id: "model-uuid",
+    name: "qwen-uz-3b",
+    display_name: "Qwen UZ 3B",
+    task_type: ["text-generation"],
+    parameter_count: 3100000000,
+    status: "deployed",
+    inference_endpoint: "https://sota-node.onrender.com/api/inference/model-uuid",
+    created_at: "..."
+  }
+]
+```
+
+### Import Flow
+1. User goes to `Settings → SOTA Node` → pastes API key
+2. Synapse calls SOTA Node `/api/models` → shows list of user's deployed models
+3. User selects which to import to Synapse profile
+4. For each imported model:
+   - Store `sota_node_api_endpoint` and `sota_node_model_id`
+   - Store encrypted API key in `users.sota_node_api_key` (AES-256-GCM)
+   - Model appears in user's Explore listing, profile, and can be used for benchmarks
+5. Live inference in Synapse = proxy call to SOTA Node endpoint
+
+### Inference Proxy (so API key never goes to browser)
+```typescript
+// app/api/models/[id]/inference/route.ts
+export async function POST(req: Request, { params }: { params: { id: string } }) {
+  const { prompt } = await req.json();
+  const model = await getModel(params.id);
+  const user = await getModelOwner(model.author_id);
+  const apiKey = decryptApiKey(user.sota_node_api_key);
+
+  const response = await fetch(model.sota_node_api_endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({ prompt, max_tokens: 512, stream: true }),
+  });
+
+  // Stream back to client
+  return new Response(response.body, {
+    headers: { "Content-Type": "text/event-stream" },
+  });
+}
+```
+
+---
+
+## RSS NEWS AGGREGATION (Inngest — every hour)
+
+### RSS Sources
+```typescript
+const RSS_SOURCES = [
+  {
+    name: "TechCrunch AI",
+    url: "https://techcrunch.com/category/artificial-intelligence/feed/",
+    category: ["Industry", "Product"],
+  },
+  {
+    name: "The Verge AI",
+    url: "https://www.theverge.com/ai-artificial-intelligence/rss/index.xml",
+    category: ["Industry", "News"],
+  },
+  {
+    name: "OpenAI Blog",
+    url: "https://openai.com/blog/rss.xml",
+    category: ["Research", "Product"],
+  },
+  {
+    name: "HuggingFace Blog",
+    url: "https://huggingface.co/blog/feed.xml",
+    category: ["Research", "Open Source"],
+  },
+  {
+    name: "Anthropic News",
+    url: "https://www.anthropic.com/news/rss",
+    category: ["Research", "Safety"],
+  },
+  {
+    name: "MIT Technology Review AI",
+    url: "https://www.technologyreview.com/topic/artificial-intelligence/feed",
+    category: ["Research", "Industry"],
+  },
+  {
+    name: "Google DeepMind Blog",
+    url: "https://deepmind.google/blog/rss.xml",
+    category: ["Research"],
+  },
+  {
+    name: "Andrej Karpathy Blog",
+    url: "https://karpathy.github.io/feed.xml",
+    category: ["Research", "Tutorial"],
+  },
+];
+```
+
+### Groq Summarization
+```typescript
+async function summarizeWithGroq(title: string, content: string): Promise<{
+  short_summary: string;   // 2 sentences, shown in card
+  full_summary: string;    // 5-6 sentences, shown on expand
+  category: string[];      // auto-detected tags
+}> {
+  const response = await groq.chat.completions.create({
+    model: "llama-3.3-70b-versatile",
+    messages: [{
+      role: "user",
+      content: `You are an AI news summarizer for a platform of ML engineers.
+      
+Title: ${title}
+Content: ${content.slice(0, 3000)}
+
+Respond ONLY with valid JSON:
+{
+  "short_summary": "2 sentences max. Key insight only. Technical and precise.",
+  "full_summary": "5-6 sentences. Cover: what happened, why it matters to ML engineers, technical details, implications.",
+  "category": ["LLM" | "Vision" | "RL" | "MLOps" | "Industry" | "Research" | "Open Source" | "Safety"]
+}`
+    }],
+    temperature: 0.3,
+    max_tokens: 600,
+  });
+  return JSON.parse(response.choices[0].message.content);
+}
+```
+
+### HuggingFace Daily Papers
+```typescript
+// Also fetch HF daily papers API
+const HF_PAPERS_API = "https://huggingface.co/api/daily_papers";
+// Returns today's most-viewed papers with ArXiv IDs
+// Auto-import to papers table and news_items as research category
+```
+
+---
+
+## DATASETS PAGE — HuggingFace Most Liked
+
+```typescript
+// Inngest cron — every 6 hours
+// Fetch top 50 most liked datasets from HuggingFace
+const HF_DATASETS_API = "https://huggingface.co/api/datasets?sort=likes&direction=-1&limit=50";
+
+// For each dataset, also fetch:
+// - Preview (first 5 rows): `https://datasets-server.huggingface.co/first-rows?dataset={id}&config=default&split=train`
+// - Metadata: size, row count, languages, tags
+
+// Store in datasets table
+// Resync likes/downloads every 6 hours
+```
+
+**Datasets Page Features:**
+- Grid of top HuggingFace datasets sorted by likes
+- Filter by: task type, language, size, format, license
+- Each card shows: name, description, like count, download count, tags, size
+- Click → detail page with:
+  - Preview of first 5 rows (rendered as a clean table)
+  - Full description (HF model card)
+  - Link to HuggingFace
+  - "Use in SOTA Node" button (pre-fills dataset ID in SOTA Node fine-tune form)
+  - **Comments section** — users discuss the dataset
+  - Like button (Synapse community like, separate from HF likes)
+
+---
+
+## PAGES & FEATURES (COMPLETE)
+
+### `/` — Feed
+- **Stories row:** circular rings with gradient borders, 24h countdown indicator
+  - Story types: 🟣 Training Run (pulsing border) | ⚡ Model Release | 📰 News | 🔬 Experiment
+  - Tapping → full-screen story viewer (swipe left/right between stories, tap to advance)
+  - Stories gone after 24h (B2 media deleted, story hidden)
+  - Who viewed: author can see viewer list
+- **Feed tabs:** For You | Following | Papers | Live Training
+- **Post types:**
+  - **Model Post** — live inference widget (text in → stream out via SOTA Node proxy)
+  - **Benchmark Result** — bar charts, side-by-side comparison, published from Benchmark page
+  - **Paper Import** — ArXiv card with author's note
+  - **Discussion** — text post with code blocks, image
+  - **Training Summary** — published when training room ends
+  - **News Share** — news card reshared with user commentary
+- **Every post has:** like, comment thread, share, bookmark
+- **Comments** — fully working. Threaded (reply to comment). Like individual comments. Real-time with Supabase.
+
+### `/explore` — Explore
+**Left:** Search bar (models, users, papers, datasets)  
+**Main grid:** SOTA Node models imported by community users
+- Filter by: task type, parameter count, language, rating, date
+- Sort by: newest, most starred, best rated, most used
+- Each model card:
+  - Model name + author avatar
+  - Task type badge, parameter count, architecture
+  - Star rating (1–5, community rated, avg shown)
+  - "Try it" → opens inference modal
+  - "Benchmark vs mine" → goes to Benchmark page with this model pre-selected
+  - Comment count → click to scroll to comments
+- Click model → full model detail page with:
+  - Live inference playground (streaming output)
+  - Benchmark scores
+  - Star rating widget (rate 1–5)
+  - Full comment thread
+
+### `/benchmark` — Benchmark Battle
+**This is the standout unique feature.**
+
+User selects:
+1. **My model** — from their imported SOTA Node models (dropdown)
+2. **Opponent model** — search any model by name (HuggingFace, OpenAI API, or another Synapse user's SOTA Node model)
+3. **Test type:** Custom prompt | Standard dataset (MMLU subset, HumanEval sample, custom questions)
+4. **Test prompt/questions** — user writes or selects
+
+System:
+- Sends same prompt to both endpoints
+- Measures: response quality (Groq-judged), latency, token count
+- Groq acts as judge: given both outputs, picks winner with reasoning
+- Generates score (0-100) and per-metric breakdown
+
+Results page:
+- Side-by-side output comparison
+- Latency bar, token count, Groq judge verdict
+- "Publish to Feed" button → creates a `benchmark_result` post automatically
+- Post appears in feed with full results embedded
+
+### `/stories` — Story Viewer
+- Full-screen, dark background
+- Swipe left/right to navigate between users' stories
+- Tap right half → advance, tap left half → go back
+- Progress bar at top (auto-advance after 5s for images, video plays to end)
+- Training Run stories: animated loss curve that draws itself using GSAP
+- Model Release stories: metric callouts with count-up animation (GSAP counter)
+- Expired stories show "This story has expired" placeholder (not deleted from DB, just media gone)
+- Author sees: view count + viewer list (avatars)
+
+### `/rooms` — Live Training Rooms
+- Grid of live rooms (status=live first, then recent ended)
+- Live badge with viewer count
+- Inside a room:
+  - Real-time loss curve (Supabase Realtime)
+  - Training config panel
+  - Live chat (Supabase Realtime channel)
+  - Epoch progress bar
+  - Host publishes checkpoints inline
+- When host ends room → prompt to publish Training Summary post
+
+### `/papers` — Papers Hub
+- Feed of papers (from HF Daily Papers API + user imports)
+- **Import from ArXiv:**
+  1. User clicks "+ Import Paper"
+  2. Pastes any ArXiv URL (e.g. `https://arxiv.org/abs/2301.00001`)
+  3. Backend fetches paper metadata from ArXiv API
+  4. Groq generates Synapse summary automatically
+  5. User adds their personal note/commentary (required, min 20 chars)
+  6. Paper published with: metadata + AI summary + user's note
+- Each paper card shows:
+  - Title, authors, date, category
+  - Groq 2-sentence summary
+  - User's note (if imported manually)
+  - "Read on ArXiv" button
+  - Like + comment count
+- Click → detail page with full summary + **full comment thread**
+- Comments on papers: engineers discuss, share implementations, critique methodology
+
+### `/news` — AI News Feed
+- Cards sourced from RSS (TechCrunch, The Verge, OpenAI, etc.) + HF Daily Papers
+- Each card:
+  - Source badge (color-coded per source)
+  - Headline
+  - Groq 2-sentence summary (shown by default)
+  - "Expand" → shows full 5-6 sentence summary
+  - "Read More" → opens original URL in new tab
+  - Like button + like count
+  - Comment count → click to expand inline comment thread
+- Users can like + comment on news items (same comment system)
+- Filter by: category (LLM, Vision, Industry, Research, Safety, Open Source)
+- Sort: newest, most liked, most discussed
+- "Mark as read" per item
+
+### `/datasets` — Dataset Marketplace
+- Grid of top HuggingFace datasets (sorted by HF likes, synced every 6h)
+- Each card: name, task, size, language, HF like count, Synapse comment count
+- Click → detail:
+  - Dataset preview table (first 5 rows from HF datasets-server API)
+  - Description (HF model card)
+  - Stats: likes, downloads, size, row count
+  - "Open on HuggingFace" button
+  - "Use in SOTA Node" → deep link to SOTA Node fine-tune page with dataset pre-filled
+  - **Full comment thread** — engineers discuss dataset quality, use cases, issues
+
+### `/messages` — Direct Messages
+- Conversation list (sorted by last message time)
+- Search users to start new conversation
+- Inside conversation:
+  - Chat UI (Telegram-style, right = you, left = them)
+  - Supabase Realtime for live messages
+  - Message types:
+    - Text (with markdown support for code blocks)
+    - Model card share → renders model card inline in chat
+    - Paper share → renders paper card inline
+    - Benchmark result share → renders results card inline
+  - Read receipts (is_read)
+  - Message seen indicator
+
+### `/notifications` — Notifications
+- Grouped by type and time
+- Types with icons:
+  - 👤 New follower
+  - ❤️ Post liked
+  - 💬 Comment on your post/model/paper
+  - ⭐ Model starred
+  - 🍴 Model forked
+  - ⚔️ Benchmark challenge received
+  - 🏆 Benchmark result (win/lose)
+  - 📣 Mention (@username)
+  - 👁️ Story viewed (aggregated: "47 people viewed your story")
+  - 📩 New message
+  - ✅ Model imported successfully from SOTA Node
+  - 📰 News alert (if subscribed to a category)
+- Mark all read, mark individual read
+- Real-time (Supabase Realtime subscription)
+
+### `/[username]` — Profile
+- Cover + avatar (both on B2)
+- Bio, specialization tags, GitHub link, HF username
+- Stats: models, followers, following, benchmark wins, reputation score
+- GitHub-style activity heatmap (posts + model imports per day)
+- Tabs: Models | Posts | Benchmarks | Stories archive
+
+### `/settings/sota-node` — SOTA Node Integration
+- "Connect SOTA Node" → input API key
+- Shows list of user's SOTA Node models
+- Multi-select import → imports to Synapse
+- "Refresh models" button (re-sync)
+- Shows which models are already imported (with Synapse link)
+- API key stored encrypted (AES-256-GCM), never returned to frontend
+
+---
+
+## COMMENT SYSTEM (UNIVERSAL — WORKS EVERYWHERE)
+
+One `<CommentThread />` component used on:
+- Any post (`post_id`)
+- Any model page (`model_id`)
+- Any paper page (`paper_id`)
+- Any news item (`news_item_id`)
+- Any dataset page (`dataset_id`)
+- Any benchmark battle (`benchmark_battle_id`)
+
+```typescript
+// components/CommentThread.tsx
+interface CommentThreadProps {
+  targetType: 'post' | 'model' | 'paper' | 'news_item' | 'dataset' | 'benchmark_battle';
+  targetId: string;
+  initialCount: number;
+}
+```
+
+Features:
+- Infinite scroll (load 20 at a time)
+- Threaded replies (1 level deep: comment → replies)
+- Like individual comments
+- Delete your own comment
+- @mention support
+- Code block support (triple backtick)
+- Real-time: new comments appear without refresh (Supabase Realtime)
+- Auth-gated: must be logged in to comment
+
+---
+
+## DESIGN SYSTEM — iPHONE-STYLE WITH GSAP
+
+### Philosophy
+Every interaction should feel like a native iOS app. Smooth spring physics. Nothing is instant — everything has a brief, purposeful animation. Dark mode first.
+
+### Animations (GSAP)
+```javascript
+// Page transitions — slide + fade
+gsap.fromTo(".page-content",
+  { opacity: 0, y: 20 },
+  { opacity: 1, y: 0, duration: 0.4, ease: "power2.out" }
+);
+
+// Card entrance — stagger
+gsap.fromTo(".post-card",
+  { opacity: 0, y: 30, scale: 0.97 },
+  { opacity: 1, y: 0, scale: 1,
+    duration: 0.5, ease: "back.out(1.2)",
+    stagger: 0.08
+  }
+);
+
+// Like animation — spring heart
+gsap.to(".heart-icon", {
+  scale: 1.4, duration: 0.15, ease: "power2.out",
+  yoyo: true, repeat: 1
+});
+
+// Story ring pulse (live training)
+gsap.to(".story-ring-live", {
+  scale: 1.08, opacity: 0.7,
+  duration: 1.2, ease: "sine.inOut",
+  yoyo: true, repeat: -1
+});
+
+// Metric count-up (model page, story reveal)
+gsap.to(counter, {
+  innerText: targetValue,
+  duration: 1.5,
+  ease: "power2.out",
+  snap: { innerText: 1 },
+  onUpdate: () => {
+    el.innerText = Math.round(counter.innerText).toLocaleString();
+  }
+});
+
+// Story progress bar
+gsap.to(".story-progress-fill", {
+  width: "100%",
+  duration: storyDuration,
+  ease: "none",
+  onComplete: advanceStory
+});
+
+// Loss curve draw (training story)
+gsap.fromTo(".loss-path",
+  { strokeDashoffset: pathLength },
+  { strokeDashoffset: 0, duration: 1.8, ease: "power2.inOut" }
+);
+
+// ScrollTrigger — feed items
+ScrollTrigger.batch(".post-card", {
+  onEnter: (elements) => gsap.fromTo(elements,
+    { opacity: 0, y: 40 },
+    { opacity: 1, y: 0, stagger: 0.1, duration: 0.6, ease: "power2.out" }
+  ),
+});
+
+// Tab switch
+gsap.to(".active-tab-indicator", {
+  x: targetX,
+  duration: 0.3,
+  ease: "power3.out"
+});
+
+// Modal open — scale from trigger point
+gsap.fromTo(".modal",
+  { opacity: 0, scale: 0.92, y: 30 },
+  { opacity: 1, scale: 1, y: 0, duration: 0.35, ease: "back.out(1.7)" }
+);
+
+// Benchmark result reveal — score count-up
+gsap.fromTo(".score-number",
+  { innerText: 0 },
+  { innerText: finalScore, duration: 2, ease: "power3.out",
+    snap: { innerText: 0.1 }, onUpdate: updateDisplay }
+);
+```
+
+### Color Palette
+```css
+:root {
+  /* Backgrounds */
+  --bg-void: #050508;
+  --bg-surface: #0c0c14;
+  --bg-elevated: #111120;
+  --bg-card: #13131f;
+  --bg-glass: rgba(255,255,255,0.04);
+
+  /* Borders */
+  --border-subtle: rgba(255,255,255,0.06);
+  --border-default: rgba(255,255,255,0.10);
+  --border-strong: rgba(255,255,255,0.18);
+
+  /* Accent */
+  --accent-purple: #7c3aed;
+  --accent-purple-light: #a78bfa;
+  --accent-cyan: #06b6d4;
+  --accent-green: #22c55e;
+  --accent-pink: #ec4899;
+  --accent-amber: #f59e0b;
+
+  /* Text */
+  --text-primary: #f1f0ff;
+  --text-secondary: #9b99b8;
+  --text-muted: #504e6b;
+
+  /* Gradients */
+  --grad-purple-cyan: linear-gradient(135deg, #7c3aed, #06b6d4);
+  --grad-pink-purple: linear-gradient(135deg, #ec4899, #7c3aed);
+  --grad-amber-pink: linear-gradient(135deg, #f59e0b, #ec4899);
+
+  /* Glass effect */
+  --glass: backdrop-filter: blur(20px) saturate(180%);
+}
+```
+
+### Typography
+```css
+/* Fonts */
+@import url('https://fonts.googleapis.com/css2?family=Syne:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&family=DM+Sans:ital,wght@0,300;0,400;0,500;1,400&display=swap');
+
+--font-display: 'Syne', sans-serif;     /* Logo, headings, stats */
+--font-body: 'DM Sans', sans-serif;     /* All body text */
+--font-mono: 'JetBrains Mono', monospace; /* Code, model names, metrics */
+```
+
+### Component Patterns
+```css
+/* Cards — glass morphism */
+.card {
+  background: var(--bg-card);
+  border: 0.5px solid var(--border-subtle);
+  border-radius: 16px;
+  backdrop-filter: blur(20px);
+  transition: border-color 0.2s, transform 0.2s;
+}
+.card:hover {
+  border-color: var(--border-default);
+  transform: translateY(-2px);
+}
+
+/* Story ring — gradient border trick */
+.story-ring {
+  background: var(--grad-purple-cyan);
+  padding: 2.5px;
+  border-radius: 50%;
+}
+.story-ring-inner {
+  background: var(--bg-surface);
+  border-radius: 50%;
+  width: 100%;
+  height: 100%;
+}
+
+/* Sidebar — frosted glass */
+.sidebar {
+  background: rgba(12,12,20,0.85);
+  backdrop-filter: blur(30px);
+  border-right: 0.5px solid var(--border-subtle);
+}
+
+/* Live badge — pulsing green dot */
+.live-badge::before {
+  content: '';
+  width: 6px; height: 6px;
+  background: #22c55e;
+  border-radius: 50%;
+  animation: livePulse 1.5s ease-in-out infinite;
+}
+@keyframes livePulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.8); }
+}
+
+/* Active nav item */
+.nav-item.active {
+  background: rgba(124,58,237,0.12);
+  border-left: 2px solid var(--accent-purple);
+  color: var(--accent-purple-light);
+}
+
+/* Buttons */
+.btn-primary {
+  background: var(--accent-purple);
+  color: white;
+  border-radius: 10px;
+  font-family: var(--font-display);
+  font-weight: 600;
+  transition: opacity 0.15s, transform 0.1s;
+}
+.btn-primary:hover { opacity: 0.9; }
+.btn-primary:active { transform: scale(0.97); }
+
+/* Post action buttons */
+.action-btn {
+  display: flex; align-items: center; gap: 6px;
+  color: var(--text-muted);
+  font-size: 13px;
+  transition: color 0.15s;
+  cursor: pointer;
+}
+.action-btn:hover { color: var(--text-secondary); }
+.action-btn.liked { color: var(--accent-pink); }
+
+/* Inference output — streaming cursor */
+.inference-output::after {
+  content: '▋';
+  animation: blink 1s step-end infinite;
+}
+@keyframes blink { 50% { opacity: 0; } }
+
+/* Benchmark bar */
+.bench-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+.bench-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--grad-purple-cyan);
+  transition: width 1.5s cubic-bezier(0.34,1.56,0.64,1);
+}
+```
+
+---
+
+## API ENDPOINTS (COMPLETE)
+
+```
+# AUTH
+POST   /api/auth/signup
+POST   /api/auth/login
+POST   /api/auth/logout
+GET    /api/auth/me
+
+# FEED
+GET    /api/feed?tab=foryou|following|papers|live&cursor=
+
+# POSTS
+GET    /api/posts/:id
+POST   /api/posts
+DELETE /api/posts/:id
+POST   /api/posts/:id/like
+POST   /api/posts/:id/unlike
+
+# COMMENTS (universal)
+GET    /api/comments?target_type=post&target_id=uuid&cursor=
+POST   /api/comments       body: { target_type, target_id, content, parent_comment_id? }
+DELETE /api/comments/:id
+POST   /api/comments/:id/like
+
+# STORIES
+GET    /api/stories         -- active (not expired) stories for feed
+POST   /api/stories/upload-url   -- get B2 signed URL
+POST   /api/stories         -- create story after B2 upload
+GET    /api/stories/:id/viewers
+POST   /api/stories/:id/view
+
+# MODELS
+GET    /api/models?task=&sort=&page=
+POST   /api/models/import   -- import from SOTA Node by API key
+GET    /api/models/:id
+POST   /api/models/:id/star
+POST   /api/models/:id/rate   body: { rating: 1-5 }
+POST   /api/models/:id/inference   -- proxy to SOTA Node endpoint (streaming)
+
+# SOTA NODE INTEGRATION
+POST   /api/sota-node/connect   body: { api_key }
+GET    /api/sota-node/models    -- list user's SOTA Node models
+POST   /api/sota-node/import    body: { model_ids: [] }
+POST   /api/sota-node/sync      -- refresh model list
+
+# BENCHMARKS
+POST   /api/benchmarks/battle/start   body: { my_model_id, opponent_*, test_prompt, benchmark_name }
+GET    /api/benchmarks/battle/:id
+POST   /api/benchmarks/battle/:id/publish   -- publish result as feed post
+
+# PAPERS
+GET    /api/papers?sort=&category=&cursor=
+POST   /api/papers/import    body: { arxiv_url, user_note }
+GET    /api/papers/:id
+
+# NEWS
+GET    /api/news?category=&sort=&cursor=
+POST   /api/news/:id/like
+
+# DATASETS
+GET    /api/datasets?task=&language=&sort=&cursor=
+GET    /api/datasets/:id
+GET    /api/datasets/:id/preview   -- returns cached HF preview data
+
+# MESSAGES
+GET    /api/messages/conversations
+POST   /api/messages/conversations   body: { recipient_id }
+GET    /api/messages/conversations/:id/messages?cursor=
+POST   /api/messages/conversations/:id/messages
+POST   /api/messages/:id/read
+
+# NOTIFICATIONS
+GET    /api/notifications?cursor=
+POST   /api/notifications/read-all
+POST   /api/notifications/:id/read
+
+# USERS
+GET    /api/users/:username
+GET    /api/users/:username/models
+GET    /api/users/:username/posts
+POST   /api/users/:username/follow
+DELETE /api/users/:username/follow
+GET    /api/search?q=&type=models|users|papers|datasets
+```
+
+---
+
+## INNGEST JOBS
+
+```typescript
+// 1. RSS Feed Fetch — every hour
+rssNewsSync: cron "0 * * * *"
+  → fetch all RSS_SOURCES
+  → deduplicate by URL
+  → summarize new items with Groq
+  → insert to news_items
+
+// 2. HuggingFace Daily Papers — every 6 hours
+hfPapersSync: cron "0 */6 * * *"
+  → GET https://huggingface.co/api/daily_papers
+  → for each new paper: fetch ArXiv metadata + Groq summary
+  → insert to papers + news_items (category: Research)
+
+// 3. HuggingFace Datasets Sync — every 6 hours
+hfDatasetsSync: cron "30 */6 * * *"
+  → GET https://huggingface.co/api/datasets?sort=likes&direction=-1&limit=50
+  → for each: fetch preview from datasets-server API
+  → upsert to datasets table
+
+// 4. Story Expiry — every hour
+expireStories: cron "15 * * * *"
+  → find stories where expires_at < now() AND is_expired = false
+  → delete media from B2
+  → mark is_expired = true, clear media_url
+
+// 5. Notification dispatch — event-driven
+notifyOnFollow, notifyOnLike, notifyOnComment, etc.
+  → triggered by DB inserts via Supabase webhooks
+  → insert to notifications table
+  → Supabase Realtime pushes to recipient
+```
+
+---
+
+## NEW UNCONVENTIONAL IDEAS (bonus features)
+
+These don't exist anywhere. Build in Phase 3:
+
+### 1. "Prompt Autopsy" on any post
+Any inference result in the feed → "Autopsy" button → Groq analyzes *why* the model responded that way, what prompt engineering technique was used, what could improve it. Shown as a collapsible panel.
+
+### 2. Model "Lineage Timeline"
+On a model's page: visual horizontal timeline showing the fine-tuning history — base model → first fine-tune → RLHF → this model. Click any node to see that version's benchmarks.
+
+### 3. "Paper→Code" instant scaffold
+On any paper page: "Generate scaffold" → Groq reads abstract + methods section → outputs boilerplate Python code to start implementing the paper. Shown in a syntax-highlighted code block, copyable.
+
+### 4. "Weekly Digest" email
+Every Monday: personalized digest of top models released by people you follow + top news in your specialization tags. Built with Resend email API.
+
+### 5. "Challenge Wall"
+Public board where engineers post benchmark challenges: "I'll give 50 Synapse Points to whoever beats my model on HumanEval". Others submit results. Gamified leaderboard for each challenge.
+
+### 6. Training Stories SDK (Python package)
+```bash
+pip install synapse-ai
+```
+```python
+from synapse import TrainingStory
+story = TrainingStory(
+    api_key="syn_xxx",
+    title="Qwen UZ LoRA run #7",
+    model_name="qwen-uz-3b",
+    total_epochs=10
+)
+# Call in your training loop:
+story.log(epoch=3, loss=1.42, val_loss=1.67, lr=5e-5)
+# Automatically streams to your Synapse story in real-time
+story.finish()  # converts to permanent Training Summary post
+```
+
+---
+
+## MVP BUILD ORDER
+
+**Week 1–2: Foundation**
+- [ ] Auth (Supabase)
+- [ ] User profiles + follow system
+- [ ] Post creation (model, discussion types)
+- [ ] Feed with pagination + GSAP animations
+- [ ] Comment system (universal)
+- [ ] Notifications (basic)
+
+**Week 3–4: Core Differentiation**
+- [ ] SOTA Node API key connect + model import
+- [ ] Model inference proxy (streaming)
+- [ ] Stories (B2 upload + 24h expiry via Inngest)
+- [ ] Story viewer (full-screen, swipe)
+- [ ] Benchmark Battle system + publish to feed
+
+**Week 5–6: Content & Discovery**
+- [ ] RSS news pipeline + Groq summarization (Inngest)
+- [ ] HF Papers + ArXiv import with user notes
+- [ ] HF Datasets sync + preview
+- [ ] Explore page with filtering
+- [ ] Messages (DM + real-time)
+
+**Week 7–8: Polish**
+- [ ] Full GSAP animation pass
+- [ ] Mobile responsive (priority: iOS Safari)
+- [ ] Training Rooms (Supabase Realtime)
+- [ ] Notification real-time
+- [ ] Paper→Code scaffold
+- [ ] Synapse Python SDK
+
+---
+
+## ENV VARIABLES
+
+```env
+# Supabase
+NEXT_PUBLIC_SUPABASE_URL=
+NEXT_PUBLIC_SUPABASE_ANON_KEY=
+SUPABASE_SERVICE_ROLE_KEY=
+
+# Backblaze B2
+B2_KEY_ID=
+B2_APPLICATION_KEY=
+B2_BUCKET_NAME=synapse-media
+B2_ENDPOINT=https://s3.us-west-002.backblazeb2.com
+B2_REGION=us-west-002
+B2_PUBLIC_URL=https://f002.backblazeb2.com/file/synapse-media
+
+# Groq (news + paper summaries, benchmark judge)
+GROQ_API_KEY=
+
+# HuggingFace (dataset preview)
+HF_API_TOKEN=
+
+# Inngest
+INNGEST_EVENT_KEY=
+INNGEST_SIGNING_KEY=
+
+# SOTA Node
+SOTA_NODE_BASE_URL=https://sota-node.onrender.com
+
+# Encryption (for SOTA Node API keys)
+ENCRYPTION_KEY=  # 32 bytes hex
+
+# Resend (email digests)
+RESEND_API_KEY=
+```
+
+---
+
+## WHAT SYNAPSE DOES THAT NO OTHER PLATFORM DOES
+
+| Feature | GitHub | Instagram | Telegram | X/Twitter | HuggingFace | **Synapse** |
+|---|---|---|---|---|---|---|
+| Social feed for ML | ❌ | ❌ | ❌ | partial | ❌ | ✅ |
+| Live inference in feed | ❌ | ❌ | ❌ | ❌ | ❌ | **✅** |
+| Stories (24h, training) | ❌ | ✅ | ❌ | ❌ | ❌ | **✅** |
+| Benchmark battles | ❌ | ❌ | ❌ | ❌ | ❌ | **✅** |
+| SOTA Node model import | ❌ | ❌ | ❌ | ❌ | ❌ | **✅** |
+| Universal comments | ❌ | ✅ | ✅ | ✅ | partial | **✅** |
+| Live training rooms | ❌ | ❌ | partial | ❌ | ❌ | **✅** |
+| ArXiv import + note | ❌ | ❌ | ❌ | ❌ | ✅ | **✅+note** |
+| AI-summarized news | ❌ | ❌ | ❌ | ❌ | ❌ | **✅** |
+| HF datasets + comments | ❌ | ❌ | ❌ | ❌ | ✅ (no comments) | **✅** |
+| Paper→Code scaffold | ❌ | ❌ | ❌ | ❌ | ❌ | **✅** |
+| Training SDK (pip) | ❌ | ❌ | ❌ | ❌ | ❌ | **✅** |
+| DMs with model sharing | ❌ | ✅ | ✅ | ✅ | ❌ | **✅** |
+
+---
+
+**Tagline:** *"Where AI models come alive."*  
+**Domain:** `synapse.ai` / `usesynapse.ai` / `synapse.dev`  
+**SOTA Node integration label:** "Powered by SOTA Node"

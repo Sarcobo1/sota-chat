@@ -1,0 +1,11 @@
+file:///C:/Users/insta/Downloads/sota-chat-main/sota-chat-main/artifacts/api-server/dist/index.mjs:58980
+  throw new Error(
+        ^
+
+Error: DATABASE_URL must be set. Did you forget to provision a database?
+    at file:///C:/Users/insta/Downloads/sota-chat-main/sota-chat-main/artifacts/api-server/dist/index.mjs:58980:9
+    at ModuleJob.run (node:internal/modules/esm/module_job:437:25)
+    at async node:internal/modules/esm/loader:639:26
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5)
+
+Node.js v24.15.0

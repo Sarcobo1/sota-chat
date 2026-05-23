@@ -1,0 +1,23 @@
+{
+  "name": "sota-chat-api",
+  "version": "1.0.0",
+  "description": "Cloudflare Workers API Gateway for SOTA Chat",
+  "main": "src/index.ts",
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --minify --platform=browser --outfile=dist/index.js",
+    "dev": "wrangler dev --local",
+    "deploy": "wrangler deploy",
+    "deploy:staging": "wrangler deploy --env staging",
+    "test": "jest"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.38.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@cloudflare/workers-types": "^4.20240403.0",
+    "esbuild": "^0.19.0",
+    "typescript": "^5.0.0",
+    "wrangler": "^3.28.0"
+  }
+}
