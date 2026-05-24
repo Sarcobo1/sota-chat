@@ -28,18 +28,12 @@ export default function LoginPage() {
       if (isLogin) {
         const { data, error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) throw error;
-        
-        // Get session to verify user is authenticated
-        const { data: { session } } = await supabase.auth.getSession();
-        if (session?.access_token) {
-          // Set token immediately so API calls work
-          setAuthTokenGetter(() => session.access_token);
-          setLocation("/");
-        }
-      } else {
-        // No need to check username on Supabase - just try to create the account
-        // Backend will validate if username is unique when creating the user record
 
+        if (data.session?.access_token) {
+          setAuthTokenGetter(() => data.session!.access_token);
+        }
+        // onAuthStateChange in App.tsx will update session → isAuthenticated → redirect to /
+      } else {
         const { data: authData, error } = await supabase.auth.signUp({ 
           email, 
           password,
@@ -66,13 +60,8 @@ export default function LoginPage() {
               })
             });
             if (!response.ok) {
-              try {
-                const errorData = await response.json();
-                throw new Error(errorData.error || 'Failed to create user record');
-              } catch (parseErr) {
-                // If response body is empty or invalid JSON
-                throw new Error(`Registration failed with status ${response.status}`);
-              }
+              const errorData = await response.json().catch(() => ({}));
+              throw new Error(errorData.error || `Registration failed with status ${response.status}`);
             }
           } catch (err: any) {
             console.error('Failed to create user record:', err);
@@ -80,28 +69,20 @@ export default function LoginPage() {
           }
         }
 
-        // Now automatically sign them in after signup
-        const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
-          email,
-          password
-        });
+        // Auto sign-in after signup
+        const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({ email, password });
         
         if (signInError) {
-          toast.error("Account created! Please log in with your credentials.");
-          // Redirect to login so they can enter credentials
-          setEmail(email);
-          setPassword(password);
+          toast.success("Account created! Please log in.");
           setIsLogin(true);
           return;
         }
 
-        // If sign in successful, redirect to home
         if (signInData.session?.access_token) {
-          // Set token immediately so API calls work
-          setAuthTokenGetter(() => signInData.session.access_token);
-          toast.success("Welcome! Account created and logged in.");
-          setLocation("/");
+          setAuthTokenGetter(() => signInData.session!.access_token);
+          toast.success("Welcome to Synapse!");
         }
+        // onAuthStateChange will fire → session updates → App.tsx redirects to /
       }
     } catch (error: any) {
       toast.error(error.message);
