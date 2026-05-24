@@ -10,3 +10,4 @@ export * from "./news";
 export * from "./model-interactions";
 export * from "./caches";
 export * from "./battles";
+// postViewsTable is exported from ./posts above

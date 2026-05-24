@@ -1,4 +1,4 @@
-import { pgTable, text, integer, timestamp, serial, json } from "drizzle-orm/pg-core";
+import { pgTable, text, integer, timestamp, serial, json, uniqueIndex } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 import { usersTable } from "./users";
@@ -25,7 +25,9 @@ export const postLikesTable = pgTable("post_likes", {
   postId: integer("post_id").notNull().references(() => postsTable.id, { onDelete: "cascade" }),
   userId: integer("user_id").notNull().references(() => usersTable.id, { onDelete: "cascade" }),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+}, (table) => [
+  uniqueIndex("post_likes_post_user_unique").on(table.postId, table.userId),
+]);
 
 export const repostsTable = pgTable("reposts", {
   id: serial("id").primaryKey(),
@@ -44,8 +46,19 @@ export const commentsTable = pgTable("comments", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
+export const postViewsTable = pgTable("post_views", {
+  id: serial("id").primaryKey(),
+  postId: integer("post_id").notNull().references(() => postsTable.id, { onDelete: "cascade" }),
+  userId: integer("user_id").references(() => usersTable.id, { onDelete: "set null" }),
+  sessionId: text("session_id").notNull(),
+  viewedAt: timestamp("viewed_at").notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("post_views_post_session_unique").on(table.postId, table.sessionId),
+]);
+
 export const insertPostSchema = createInsertSchema(postsTable).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertCommentSchema = createInsertSchema(commentsTable).omit({ id: true, createdAt: true });
 export type InsertPost = z.infer<typeof insertPostSchema>;
 export type Post = typeof postsTable.$inferSelect;
 export type Comment = typeof commentsTable.$inferSelect;
+export type PostView = typeof postViewsTable.$inferSelect;

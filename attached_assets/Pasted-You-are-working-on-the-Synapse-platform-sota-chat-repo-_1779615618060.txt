@@ -1,0 +1,260 @@
+You are working on the Synapse platform (sota-chat repo).
+This is a premium social platform for AI/ML engineers.
+
+STACK (read carefully before touching anything):
+- pnpm monorepo, Node.js 24, TypeScript 5.9, strict mode
+- Frontend: React 19 + Vite 7 + Tailwind CSS v4 + framer-motion + wouter
+- API: Express 5 — ALWAYS use `res.json(...); return;` pattern, NEVER `return res.json(...)`
+- DB: PostgreSQL + Drizzle ORM
+- API codegen: Orval — source of truth is `lib/api-spec/openapi.yaml`
+- Theme: dark-only, bg `#050508`, purple `#7c3aed`, cyan `#06b6d4`
+
+WORKFLOW RULES (mandatory):
+1. After any DB schema change → run: `pnpm --filter @workspace/db run push` then `pnpm run typecheck:libs`
+2. After any openapi.yaml change → run: `pnpm --filter @workspace/api-spec run codegen`
+3. Never name OpenAPI schemas like `GetXxxResponse` or `PostXxxBody` — causes TS2308 collision
+4. All new pages go in: `artifacts/synapse/src/pages/`
+5. All new components go in: `artifacts/synapse/src/components/`
+6. All new routes go in: `artifacts/api-server/src/routes/`
+7. All new DB tables go in: `lib/db/src/schema/`
+
+---
+
+TASK: Implement 5 core features for the Synapse reputation system.
+
+=== FEATURE 1: AI KARMA / REPUTATION SCORE ===
+
+DB (lib/db/src/schema/reputation.ts):
+Create tables:
+- `user_reputation`: columns: userId (FK users), totalPoints INT default 0, level TEXT default 'newcomer', title TEXT default 'AI Explorer', updatedAt TIMESTAMP
+- `reputation_events`: columns: id, userId (FK), eventType TEXT, points INT, referenceId TEXT (postId/modelId etc), description TEXT, createdAt TIMESTAMP
+
+Point values per action:
+- post_created: +5
+- benchmark_submitted: +20
+- hallucination_reported: +15
+- prompt_uploaded: +10
+- incident_reported: +25
+- paper_explained: +15
+- model_tested: +10
+- discovery_validated: +50
+
+Title/Level thresholds (store in a config object, not DB):
+- 0-99: "AI Explorer"
+- 100-299: "Prompt Architect"
+- 300-599: "Benchmark Hunter"
+- 600-999: "Hallucination Slayer"
+- 1000-1999: "Reasoning Hunter"
+- 2000-4999: "Context Warrior"
+- 5000+: "Benchmark Master"
+
+Special titles (unlocked by specific achievements, not points):
+- "Quantization Expert" — 10+ quantization reports
+- "Vision Researcher" — 10+ vision model evaluations
+- "Agent Evaluator" — 10+ agent task benchmarks
+- "Frontier Analyst" — 50+ validated discoveries
+
+API (add to openapi.yaml, then codegen):
+- GET /api/reputation/:userId → returns { totalPoints, level, title, rank, recentEvents[] }
+- POST /api/reputation/award → body: { userId, eventType, referenceId, description }
+- GET /api/reputation/leaderboard → returns top 50 users by points
+
+Backend route (artifacts/api-server/src/routes/reputation.ts):
+Implement all 3 endpoints. Award endpoint should: insert reputation_event, recalculate total, update title if threshold crossed, return new state.
+
+Frontend component (artifacts/synapse/src/components/ReputationBadge.tsx):
+- Show user's title as a glowing badge
+- Color: purple gradient for high ranks, cyan for mid, gray for newcomer
+- On hover: show tooltip with points and next level progress bar
+- Use framer-motion for entrance animation
+
+Frontend page (artifacts/synapse/src/pages/Leaderboard.tsx):
+- Full leaderboard page with rank #1, #2, #3 highlighted
+- Filter by: All Time, This Week, This Month
+- Show: rank, avatar, username, title badge, points, top achievement
+- Add to sidebar nav as "Leaderboard" with trophy icon
+
+Profile page update (artifacts/synapse/src/pages/Profile.tsx):
+- Add reputation score and title badge below username
+- Add "Reputation History" tab showing recent events with points earned
+
+=== FEATURE 2: FIRST DISCOVERED STATUS ===
+
+DB (lib/db/src/schema/discoveries.ts):
+Create table `discoveries`:
+- id, userId (FK), discoveryType TEXT (jailbreak|hidden_capability|reasoning_bug|optimization|speed_trick|context_failure|benchmark_exploit), modelId TEXT, title TEXT, description TEXT, proofUrl TEXT, hash TEXT UNIQUE, verifiedAt TIMESTAMP nullable, verifiedBy TEXT nullable, status TEXT default 'pending' (pending|verified|disputed), createdAt TIMESTAMP
+
+Hash generation logic (in backend):
+hash = SHA256(lowercase(modelId + discoveryType + title_first_10_words))
+This prevents duplicates. First submission with that hash wins.
+
+API (add to openapi.yaml):
+- POST /api/discoveries → submit new discovery, returns { isFirst: boolean, discovery }
+- GET /api/discoveries → list all verified discoveries with filters
+- GET /api/discoveries/user/:userId → user's discoveries
+- PATCH /api/discoveries/:id/verify → mark as verified (admin only)
+
+When a discovery is submitted:
+1. Generate hash
+2. Check if hash exists → if yes, return { isFirst: false, originalDiscoverer: ... }
+3. If no → insert, award +50 reputation points with eventType 'discovery_submitted'
+4. When verified → award additional +50 points, add "First Discovered" badge to user profile
+
+Frontend component (artifacts/synapse/src/components/FirstDiscoveredBadge.tsx):
+- Show on user profile: "⚡ First discovered chain-of-thought collapse in GPT-X"
+- Gold/amber color scheme, star icon
+- List all user's discoveries with status pill (pending/verified/disputed)
+
+Post composer update (artifacts/synapse/src/components/ComposePost.tsx):
+- Add toggle: "This is a discovery" 
+- When toggled: show fields for discoveryType (dropdown), modelName, proofUrl
+- Submit creates both a post and a discovery record simultaneously
+
+=== FEATURE 3: PROVE IT CULTURE ===
+
+DB schema update (lib/db/src/schema/ — update posts table):
+Add columns to existing posts table:
+- requiresProof BOOLEAN default false
+- proofType TEXT nullable (benchmark|prompt_output|log|screenshot|latency_report|code_repo)
+- proofData JSONB nullable — store structured proof metadata:
+  {
+    modelName: string,
+    modelVersion: string,
+    temperature: number,
+    contextLength: number,
+    latencyMs: number,
+    tokenCount: number,
+    toolsUsed: string[],
+    hardware: string,
+    prompt: string,
+    output: string,
+    reproducible: boolean,
+    attachmentUrl: string
+  }
+- proofVerifiedCount INT default 0 (how many users reproduced it)
+- proofScore FLOAT default 0 (0.0 - 1.0 reproducibility score)
+
+API updates:
+- PATCH /api/posts/:id/proof → submit proof data for a post
+- POST /api/posts/:id/reproduced → user marks they reproduced this result (+5 points to original poster)
+- GET /api/posts/verified → feed of only proof-verified posts
+
+Frontend — ComposePost update:
+- Add "Attach Proof" section (collapsible)
+- Fields: Model Name, Model Version, Temperature slider, Context Length, Latency (ms), Token Count, Prompt textarea, Output textarea, Hardware info, Reproducible checkbox, File upload for screenshot/log
+- Posts with proof get a green "VERIFIED" banner
+- Posts without proof get subtle gray "No Proof" indicator
+
+Frontend component (artifacts/synapse/src/components/ProofCard.tsx):
+- Display proof data in structured format like a DevOps incident card
+- Show: model, version, temp, latency, tokens, prompt/output in code blocks
+- "Reproduce" button → opens modal with prompt pre-filled, user submits their result
+- Show reproducibility score as progress bar
+
+PostCard update (artifacts/synapse/src/components/PostCard.tsx):
+- If post has proofData: show proof summary chip (model name + latency)
+- If post has no proof and makes a technical claim: show "⚠ Unverified claim" chip
+- Proof posts get higher visual weight (brighter border, slight glow)
+
+=== FEATURE 4: LIVE MODEL MEMORY ===
+
+DB (lib/db/src/schema/model-memory.ts):
+Create tables:
+
+`model_memory_entries`:
+- id, modelId TEXT (e.g. "gpt-4o", "claude-3-5-sonnet"), userId (FK), entryType TEXT:
+  (benchmark|hallucination|jailbreak_attempt|latency_report|prompt_failure|fine_tune_note|quantization_report|context_failure|production_incident|capability_discovery|safety_regression|community_finding)
+- title TEXT, description TEXT, severity TEXT (info|warning|critical), proofData JSONB, upvotes INT default 0, createdAt TIMESTAMP, verifiedAt TIMESTAMP nullable
+
+`model_profiles`:
+- modelId TEXT PRIMARY KEY, displayName TEXT, provider TEXT, paramCount TEXT, releaseDate DATE, totalMemoryEntries INT default 0, reliabilityScore FLOAT default 5.0, lastIncidentAt TIMESTAMP nullable, lastUpdated TIMESTAMP
+
+API (add to openapi.yaml):
+- GET /api/models/:modelId/memory → paginated memory entries, filter by entryType
+- POST /api/models/:modelId/memory → submit new memory entry (awards reputation)
+- GET /api/models/:modelId/profile → model profile with aggregated stats
+- GET /api/models/trending-incidents → models with most recent critical entries
+- POST /api/models/:modelId/memory/:entryId/upvote → upvote a memory entry
+
+Frontend page (artifacts/synapse/src/pages/ModelMemory.tsx):
+- URL: /models/:modelId/memory
+- Header: model name, provider, param count, reliability score (0-10 with color: green>7, yellow 4-7, red<4)
+- Tabs: All | Benchmarks | Incidents | Hallucinations | Discoveries | Community
+- Each entry card shows: entryType badge (color-coded), title, description, user who submitted, date, upvotes, proof indicator
+- Critical entries (severity: critical) shown with red left border and ⚠ icon
+- "Submit Finding" button → opens modal with entryType selector and proof fields
+
+Models page update (artifacts/synapse/src/pages/Models.tsx):
+- Add reliability score badge to each model card
+- Add "Recent Activity" indicator (e.g. "3 new findings today")
+- Click model → goes to /models/:modelId/memory
+
+=== FEATURE 5: LABS ===
+
+DB (lib/db/src/schema/labs.ts):
+Create tables:
+
+`user_labs`:
+- userId (FK, PRIMARY KEY), bio TEXT, specializations TEXT[] (array of: benchmarking|hallucination_hunting|prompt_engineering|jailbreak_research|quantization|agent_evaluation|vision|reasoning|fine_tuning), publicUrl TEXT, totalExperiments INT default 0, lastActiveAt TIMESTAMP
+
+`lab_experiments`:
+- id, userId (FK), title TEXT, description TEXT, experimentType TEXT (benchmark|comparison|prompt_test|failure_analysis|capability_probe), modelIds TEXT[] (models tested), status TEXT (draft|running|completed|archived), resultSummary TEXT, proofData JSONB, visibility TEXT default 'public' (public|private), upvotes INT default 0, createdAt TIMESTAMP, updatedAt TIMESTAMP
+
+`lab_saved_prompts`:
+- id, userId (FK), title TEXT, prompt TEXT, modelId TEXT, tags TEXT[], useCase TEXT, successRate FLOAT, notes TEXT, createdAt TIMESTAMP
+
+`lab_model_comparisons`:
+- id, userId (FK), title TEXT, modelIds TEXT[], criteria TEXT[], results JSONB, conclusion TEXT, createdAt TIMESTAMP
+
+API (add to openapi.yaml):
+- GET /api/labs/:userId → user's lab profile + stats
+- PUT /api/labs/:userId → update lab bio/specializations
+- GET /api/labs/:userId/experiments → list experiments
+- POST /api/labs/:userId/experiments → create experiment
+- PATCH /api/labs/:userId/experiments/:id → update experiment
+- GET /api/labs/:userId/prompts → saved prompts
+- POST /api/labs/:userId/prompts → save prompt
+- GET /api/labs/:userId/comparisons → model comparisons
+- POST /api/labs/:userId/comparisons → create comparison
+- GET /api/labs/featured → top labs by activity/upvotes
+
+Frontend page (artifacts/synapse/src/pages/Lab.tsx):
+- URL: /lab/:userId
+- Layout: left sidebar (lab profile, specialization tags, stats) + main content
+- Main content tabs: Experiments | Saved Prompts | Model Comparisons | Findings
+- Specialization tags displayed as glowing chips (purple/cyan based on type)
+- "Edit Lab" button if viewing own lab
+- Stats: total experiments, avg upvotes, discoveries count, models tested count
+- Each experiment card: type badge, title, models tested chips, status pill, upvote button
+- Saved prompts: show prompt preview, model, success rate bar, copy button
+- Model comparisons: show as comparison table with model names as columns
+
+Lab setup flow (new users):
+- After registration, prompt: "Set up your Lab" modal
+- Pick specializations (multi-select with icons)
+- Write lab bio
+- This creates their lab profile
+
+Profile page update:
+- Add "View Lab" button linking to /lab/:userId
+- Show top 3 experiments preview on profile
+
+---
+
+IMPORTANT NOTES FOR ALL FEATURES:
+
+1. Reputation points should be awarded automatically when users perform actions. Add reputation award calls inside existing route handlers (e.g. when a post is created, when a model memory entry is submitted).
+
+2. All new DB tables need to be added to `lib/db/src/schema/index.ts` barrel export.
+
+3. All new API endpoints need entries in `lib/api-spec/openapi.yaml` before implementing routes. Run codegen after.
+
+4. Use the existing dark theme consistently: bg `#050508`, purple `#7c3aed`, cyan `#06b6d4`, text white/gray.
+
+5. Add new pages to the sidebar navigation in `artifacts/synapse/src/components/Layout.tsx`.
+
+6. For now, use realistic mock data for new endpoints (consistent with existing mock data pattern in the codebase).
+
+7. Run full typecheck after all changes: `pnpm run typecheck`
+
+Implement all 5 features completely. Start with DB schema changes, then API, then frontend. Do not skip any feature.

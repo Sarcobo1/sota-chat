@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { db } from "@workspace/db";
-import { postsTable, commentsTable, postLikesTable, usersTable, repostsTable } from "@workspace/db";
+import { postsTable, commentsTable, postLikesTable, usersTable, repostsTable, postViewsTable } from "@workspace/db";
 import { eq, desc, and, sql } from "drizzle-orm";
 
 const router: IRouter = Router();
@@ -156,14 +156,12 @@ router.get("/posts/:id", async (req, res) => {
       return;
     }
 
-    // Check if current user has liked
     const [userLike] = await db
       .select()
       .from(postLikesTable)
       .where(and(eq(postLikesTable.postId, postId), eq(postLikesTable.userId, currentUserId)))
       .limit(1);
 
-    // Check if current user has reposted
     const [userRepost] = await db
       .select()
       .from(repostsTable)
@@ -183,24 +181,54 @@ router.get("/posts/:id", async (req, res) => {
 
 router.get("/posts/:id/comments", async (req, res) => {
   try {
-    const comments = await db
+    const postId = Number(req.params.id);
+    const limit = Math.min(Number(req.query.limit) || 20, 100);
+    const offset = Number(req.query.offset) || 0;
+
+    const [post] = await db
+      .select({ id: postsTable.id })
+      .from(postsTable)
+      .where(eq(postsTable.id, postId))
+      .limit(1);
+
+    if (!post) {
+      res.status(404).json({ error: "Post not found" });
+      return;
+    }
+
+    const rows = await db
       .select({
         id: commentsTable.id,
         content: commentsTable.content,
         likesCount: commentsTable.likesCount,
         createdAt: commentsTable.createdAt,
-        author: {
-          id: usersTable.id,
-          username: usersTable.username,
-          displayName: usersTable.displayName,
-          avatarUrl: usersTable.avatarUrl,
-        },
+        authorId: commentsTable.authorId,
+        userId: usersTable.id,
+        username: usersTable.username,
+        displayName: usersTable.displayName,
+        avatarUrl: usersTable.avatarUrl,
       })
       .from(commentsTable)
-      .innerJoin(usersTable, eq(commentsTable.authorId, usersTable.id))
-      .where(eq(commentsTable.postId, Number(req.params.id)))
+      .leftJoin(usersTable, eq(commentsTable.authorId, usersTable.id))
+      .where(eq(commentsTable.postId, postId))
       .orderBy(desc(commentsTable.createdAt))
-      .limit(50);
+      .limit(limit)
+      .offset(offset);
+
+    const comments = rows
+      .filter(r => r.userId !== null)
+      .map(r => ({
+        id: r.id,
+        content: r.content,
+        likesCount: r.likesCount,
+        createdAt: r.createdAt,
+        author: {
+          id: r.userId!,
+          username: r.username!,
+          displayName: r.displayName!,
+          avatarUrl: r.avatarUrl ?? null,
+        },
+      }));
 
     res.json({ comments, nextCursor: null });
   } catch (err) {
@@ -216,7 +244,6 @@ router.delete("/posts/:id", async (req, res) => {
   try {
     const postId = Number(req.params.id);
     
-    // 1. Get post and its comments to find B2 paths
     const post = await db.query.postsTable.findFirst({
       where: eq(postsTable.id, postId),
       with: {
@@ -225,7 +252,6 @@ router.delete("/posts/:id", async (req, res) => {
     });
 
     if (post) {
-      // 2. Delete post media from B2
       if (post.mediaUrls && Array.isArray(post.mediaUrls)) {
         for (const url of post.mediaUrls) {
           const key = url.split("/").pop();
@@ -233,7 +259,6 @@ router.delete("/posts/:id", async (req, res) => {
         }
       }
 
-      // 3. Delete comments content from B2
       const comments = await db.select().from(commentsTable).where(eq(commentsTable.postId, postId));
       for (const comment of comments) {
         if (comment.b2Path) {
@@ -242,7 +267,6 @@ router.delete("/posts/:id", async (req, res) => {
       }
     }
 
-    // 4. Delete from DB (cascades to likes/comments)
     await db.delete(postsTable).where(eq(postsTable.id, postId));
     
     res.status(204).send();
@@ -254,24 +278,73 @@ router.delete("/posts/:id", async (req, res) => {
 
 router.post("/posts/:id/comments", async (req, res) => {
   try {
-    const { content, authorId } = req.body;
     const postId = Number(req.params.id);
-    
-    // Upload comment content to B2 as a backup/archive
+    const currentUserId = (req as any).currentUserId as number ?? 1;
+    const { content } = req.body;
+
+    if (!content || typeof content !== "string" || !content.trim()) {
+      res.status(400).json({ error: "content is required" });
+      return;
+    }
+
+    if (content.trim().length > 1000) {
+      res.status(400).json({ error: "content must be 1000 characters or less" });
+      return;
+    }
+
+    const [post] = await db
+      .select({ id: postsTable.id })
+      .from(postsTable)
+      .where(eq(postsTable.id, postId))
+      .limit(1);
+
+    if (!post) {
+      res.status(404).json({ error: "Post not found" });
+      return;
+    }
+
     const b2Key = `comments/${postId}/${crypto.randomUUID()}.txt`;
-    await uploadContent(b2Key, content);
 
     const [comment] = await db
       .insert(commentsTable)
       .values({ 
-        content, 
-        authorId, 
+        content: content.trim(), 
+        authorId: currentUserId, 
         postId,
         b2Path: b2Key 
       })
       .returning();
-      
-    res.status(201).json(comment);
+
+    await db
+      .update(postsTable)
+      .set({ commentsCount: sql`${postsTable.commentsCount} + 1` })
+      .where(eq(postsTable.id, postId));
+
+    const [author] = await db
+      .select({
+        id: usersTable.id,
+        username: usersTable.username,
+        displayName: usersTable.displayName,
+        avatarUrl: usersTable.avatarUrl,
+      })
+      .from(usersTable)
+      .where(eq(usersTable.id, currentUserId))
+      .limit(1);
+
+    uploadContent(b2Key, content.trim()).catch(() => {});
+
+    res.status(201).json({
+      id: comment.id,
+      content: comment.content,
+      likesCount: comment.likesCount,
+      createdAt: comment.createdAt,
+      author: author ? {
+        id: author.id,
+        username: author.username,
+        displayName: author.displayName,
+        avatarUrl: author.avatarUrl ?? null,
+      } : { id: currentUserId, username: "unknown", displayName: "Unknown", avatarUrl: null },
+    });
   } catch (err) {
     req.log.error({ err }, "Failed to create comment");
     res.status(500).json({ error: "Internal server error" });
@@ -282,18 +355,53 @@ router.post("/posts/:id/like", async (req, res) => {
   try {
     const currentUserId = (req as any).currentUserId as number ?? 1;
     const postId = Number(req.params.id);
-    
-    await db.insert(postLikesTable).values({ postId, userId: currentUserId }).onConflictDoNothing();
-    
-    // Increment likes_count
-    const post = await db.query.postsTable.findFirst({ where: eq(postsTable.id, postId) });
-    if (post) {
-      await db.update(postsTable).set({ likesCount: post.likesCount + 1 }).where(eq(postsTable.id, postId));
+
+    const [post] = await db
+      .select({ id: postsTable.id, likesCount: postsTable.likesCount })
+      .from(postsTable)
+      .where(eq(postsTable.id, postId))
+      .limit(1);
+
+    if (!post) {
+      res.status(404).json({ error: "Post not found" });
+      return;
     }
-    
-    res.json({ liked: true });
+
+    const [existingLike] = await db
+      .select()
+      .from(postLikesTable)
+      .where(and(eq(postLikesTable.postId, postId), eq(postLikesTable.userId, currentUserId)))
+      .limit(1);
+
+    if (existingLike) {
+      await db
+        .delete(postLikesTable)
+        .where(and(eq(postLikesTable.postId, postId), eq(postLikesTable.userId, currentUserId)));
+
+      const [updated] = await db
+        .update(postsTable)
+        .set({ likesCount: sql`GREATEST(${postsTable.likesCount} - 1, 0)` })
+        .where(eq(postsTable.id, postId))
+        .returning({ likesCount: postsTable.likesCount });
+
+      res.json({ liked: false, likesCount: updated?.likesCount ?? 0 });
+      return;
+    }
+
+    await db
+      .insert(postLikesTable)
+      .values({ postId, userId: currentUserId })
+      .onConflictDoNothing();
+
+    const [updated] = await db
+      .update(postsTable)
+      .set({ likesCount: sql`${postsTable.likesCount} + 1` })
+      .where(eq(postsTable.id, postId))
+      .returning({ likesCount: postsTable.likesCount });
+
+    res.json({ liked: true, likesCount: updated?.likesCount ?? post.likesCount + 1 });
   } catch (err) {
-    req.log.error({ err }, "Failed to like post");
+    req.log.error({ err }, "Failed to toggle like");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -305,15 +413,65 @@ router.delete("/posts/:id/like", async (req, res) => {
     
     await db.delete(postLikesTable).where(and(eq(postLikesTable.postId, postId), eq(postLikesTable.userId, currentUserId)));
     
-    // Decrement likes_count
-    const post = await db.query.postsTable.findFirst({ where: eq(postsTable.id, postId) });
-    if (post && post.likesCount > 0) {
-      await db.update(postsTable).set({ likesCount: post.likesCount - 1 }).where(eq(postsTable.id, postId));
-    }
+    const [updated] = await db
+      .update(postsTable)
+      .set({ likesCount: sql`GREATEST(${postsTable.likesCount} - 1, 0)` })
+      .where(eq(postsTable.id, postId))
+      .returning({ likesCount: postsTable.likesCount });
     
-    res.json({ liked: false });
+    res.json({ liked: false, likesCount: updated?.likesCount ?? 0 });
   } catch (err) {
     req.log.error({ err }, "Failed to unlike post");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+router.post("/posts/:id/view", async (req, res) => {
+  try {
+    const postId = Number(req.params.id);
+    const { sessionId, userId } = req.body;
+
+    if (!sessionId) {
+      res.status(400).json({ error: "sessionId is required" });
+      return;
+    }
+
+    const [post] = await db
+      .select({ id: postsTable.id, viewsCount: postsTable.viewsCount })
+      .from(postsTable)
+      .where(eq(postsTable.id, postId))
+      .limit(1);
+
+    if (!post) {
+      res.status(404).json({ error: "Post not found" });
+      return;
+    }
+
+    const [existingView] = await db
+      .select()
+      .from(postViewsTable)
+      .where(and(eq(postViewsTable.postId, postId), eq(postViewsTable.sessionId, sessionId)))
+      .limit(1);
+
+    if (existingView) {
+      res.json({ alreadyCounted: true, viewsCount: post.viewsCount });
+      return;
+    }
+
+    await db
+      .insert(postViewsTable)
+      .values({ postId, sessionId, userId: userId ?? null })
+      .onConflictDoNothing();
+
+    const [updated] = await db
+      .update(postsTable)
+      .set({ viewsCount: sql`${postsTable.viewsCount} + 1` })
+      .where(eq(postsTable.id, postId))
+      .returning({ viewsCount: postsTable.viewsCount });
+
+    res.json({ alreadyCounted: false, viewsCount: updated?.viewsCount ?? post.viewsCount + 1 });
+  } catch (err) {
+    req.log.error({ err }, "Failed to record view");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -323,10 +481,8 @@ router.post("/posts/:id/repost", async (req, res) => {
     const currentUserId = (req as any).currentUserId as number ?? 1;
     const postId = Number(req.params.id);
     
-    // Insert into reposts table and increment counter in one operation
     await db.insert(repostsTable).values({ postId, userId: currentUserId }).onConflictDoNothing();
     
-    // Increment reposts_count - use SQL to avoid extra query
     await db.update(postsTable)
       .set({ repostsCount: sql`${postsTable.repostsCount} + 1` })
       .where(eq(postsTable.id, postId));
@@ -343,10 +499,8 @@ router.delete("/posts/:id/repost", async (req, res) => {
     const currentUserId = (req as any).currentUserId as number ?? 1;
     const postId = Number(req.params.id);
     
-    // Delete from reposts and decrement counter
     await db.delete(repostsTable).where(and(eq(repostsTable.postId, postId), eq(repostsTable.userId, currentUserId)));
     
-    // Decrement reposts_count - use SQL to avoid extra query
     await db.update(postsTable)
       .set({ repostsCount: sql`GREATEST(${postsTable.repostsCount} - 1, 0)` })
       .where(eq(postsTable.id, postId));

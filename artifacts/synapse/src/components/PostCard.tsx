@@ -1,10 +1,11 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Heart, MessageCircle, Repeat2, Share, MoreHorizontal, BadgeCheck, Eye, BookOpen, Code2 } from "lucide-react";
+import { Heart, MessageCircle, Repeat2, Share, MoreHorizontal, BadgeCheck, Eye, BookOpen, Code2, Pencil, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatDistanceToNow } from "date-fns";
 import { useLikePost, useUnlikePost, useDeletePost, useRepostPost, useCreateComment, useGetComments, useUnrepostPost } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 
 interface PostAuthor {
   id: string;
@@ -39,12 +40,21 @@ interface PostCardProps {
   onNavigateToNews?: () => void;
 }
 
-function CommentsSection({ postId }: { postId: string }) {
+function getOrCreateSessionId(): string {
+  let sessionId = sessionStorage.getItem("synapse_session_id");
+  if (!sessionId) {
+    sessionId = crypto.randomUUID();
+    sessionStorage.setItem("synapse_session_id", sessionId);
+  }
+  return sessionId;
+}
+
+function CommentsSection({ postId, currentUserId }: { postId: string; currentUserId?: number }) {
   const [content, setContent] = useState("");
   const queryClient = useQueryClient();
   const { data: commentsData } = useGetComments({ target_type: "post", target_id: postId } as any, {
     query: {
-      refetchInterval: 3000, // Refresh comments every 3 seconds
+      refetchInterval: 3000,
       staleTime: 1000,
     }
   } as any);
@@ -52,13 +62,15 @@ function CommentsSection({ postId }: { postId: string }) {
     mutation: {
       onSuccess: () => {
         setContent("");
-        // Invalidate comments query to trigger immediate refetch
         queryClient.invalidateQueries({ 
           queryKey: ["post", { target_type: "post", target_id: postId }] 
         });
         queryClient.invalidateQueries({ 
           queryKey: ["/api/feed"] 
         });
+      },
+      onError: () => {
+        toast.error("Failed to post comment");
       }
     }
   });
@@ -68,6 +80,8 @@ function CommentsSection({ postId }: { postId: string }) {
     if (!content.trim() || isPending) return;
     createComment({ data: { content: content.trim(), targetType: "post", targetId: postId } } as any);
   };
+
+  const comments = (commentsData as any)?.items ?? [];
 
   return (
     <div className="mt-4 pt-4 border-t border-border/30 space-y-4 animate-in fade-in slide-in-from-top-2 duration-300" onClick={(e) => e.stopPropagation()}>
@@ -88,23 +102,30 @@ function CommentsSection({ postId }: { postId: string }) {
       </form>
 
       <div className="space-y-3 max-h-[300px] overflow-y-auto pr-1">
-        {commentsData?.items.map((comment: any) => (
+        {comments.length === 0 && (
+          <div className="flex flex-col items-center justify-center py-6 gap-2 text-muted-foreground">
+            <Pencil className="w-5 h-5 opacity-40" />
+            <p className="text-xs text-center italic">Be the first to comment</p>
+          </div>
+        )}
+        {comments.map((comment: any) => (
           <div key={comment.id} className="flex gap-3">
-            <div className="w-7 h-7 rounded-full bg-primary/10 flex items-center justify-center text-[10px] font-bold shrink-0">
-              {comment.author.displayName[0]}
+            <div className="w-7 h-7 rounded-full bg-primary/10 flex items-center justify-center text-[10px] font-bold shrink-0 overflow-hidden">
+              {comment.author?.avatarUrl ? (
+                <img src={comment.author.avatarUrl} alt={comment.author.displayName} className="w-full h-full object-cover" />
+              ) : (
+                comment.author?.displayName?.[0] ?? "?"
+              )}
             </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-1.5 mb-0.5">
-                <span className="text-xs font-bold text-foreground truncate">{comment.author.displayName}</span>
+                <span className="text-xs font-bold text-foreground truncate">{comment.author?.displayName}</span>
                 <span className="text-[10px] text-muted-foreground">{formatDistanceToNow(new Date(comment.createdAt), { addSuffix: true })}</span>
               </div>
               <p className="text-sm text-foreground/80 leading-snug">{comment.content}</p>
             </div>
           </div>
         ))}
-        {commentsData?.items && commentsData.items.length === 0 && (
-          <p className="text-xs text-center text-muted-foreground py-4 italic">No comments yet. Be the first to share your thoughts!</p>
-        )}
       </div>
     </div>
   );
@@ -115,22 +136,41 @@ export default React.memo(function PostCard({ post, onNavigateToNews }: PostCard
   const [localLikes, setLocalLikes] = useState(post.likeCount);
   const [reposted, setReposted] = useState(post.isReposted ?? false);
   const [localReposts, setLocalReposts] = useState(post.repostsCount ?? 0);
-  
+  const [localViews, setLocalViews] = useState(post.viewCount ?? 0);
   const [showComments, setShowComments] = useState(false);
+  const [showMenu, setShowMenu] = useState(false);
+  const cardRef = useRef<HTMLElement>(null);
+  const viewTrackedRef = useRef(false);
+  const viewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const queryClient = useQueryClient();
 
   const { mutate: likePost } = useLikePost({
     mutation: {
-      onSuccess: () => {
+      onSuccess: (data: any) => {
+        if (data?.likesCount !== undefined) setLocalLikes(data.likesCount);
+        if (data?.liked !== undefined) setLiked(data.liked);
         queryClient.invalidateQueries({ queryKey: ["/api/feed"] });
+      },
+      onError: () => {
+        setLiked(l => !l);
+        setLocalLikes(c => liked ? c - 1 : c + 1);
+        toast.error("Failed to like");
       }
     }
   });
 
   const { mutate: unlikePost } = useUnlikePost({
     mutation: {
-      onSuccess: () => {
+      onSuccess: (data: any) => {
+        if (data?.likesCount !== undefined) setLocalLikes(data.likesCount);
+        if (data?.liked !== undefined) setLiked(data.liked);
         queryClient.invalidateQueries({ queryKey: ["/api/feed"] });
+      },
+      onError: () => {
+        setLiked(l => !l);
+        setLocalLikes(c => !liked ? c + 1 : c - 1);
+        toast.error("Failed to unlike");
       }
     }
   });
@@ -162,7 +202,7 @@ export default React.memo(function PostCard({ post, onNavigateToNews }: PostCard
   const handleLike = () => {
     const newLiked = !liked;
     setLiked(newLiked);
-    setLocalLikes(newLiked ? localLikes + 1 : localLikes - 1);
+    setLocalLikes(newLiked ? localLikes + 1 : Math.max(0, localLikes - 1));
     
     if (newLiked) {
       likePost({ id: post.id });
@@ -174,7 +214,7 @@ export default React.memo(function PostCard({ post, onNavigateToNews }: PostCard
   const handleRepost = () => {
     const newReposted = !reposted;
     setReposted(newReposted);
-    setLocalReposts(newReposted ? localReposts + 1 : localReposts - 1);
+    setLocalReposts(newReposted ? localReposts + 1 : Math.max(0, localReposts - 1));
     
     if (newReposted) {
       repostPost({ id: post.id });
@@ -189,19 +229,58 @@ export default React.memo(function PostCard({ post, onNavigateToNews }: PostCard
     }
   };
 
-  const [showMenu, setShowMenu] = useState(false);
+  const fireView = useCallback(() => {
+    if (viewTrackedRef.current) return;
+    viewTrackedRef.current = true;
+    const sessionId = getOrCreateSessionId();
+    fetch(`/api/posts/${post.id}/view`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId }),
+    })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (data?.viewsCount !== undefined) setLocalViews(data.viewsCount);
+      })
+      .catch(() => {});
+  }, [post.id]);
+
+  useEffect(() => {
+    const el = cardRef.current;
+    if (!el) return;
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting && !viewTrackedRef.current) {
+          viewTimerRef.current = setTimeout(fireView, 2000);
+        } else {
+          if (viewTimerRef.current) {
+            clearTimeout(viewTimerRef.current);
+            viewTimerRef.current = null;
+          }
+        }
+      },
+      { threshold: 0.5 }
+    );
+
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      if (viewTimerRef.current) clearTimeout(viewTimerRef.current);
+    };
+  }, [fireView]);
 
   const ago = formatDistanceToNow(new Date(post.createdAt), { addSuffix: false });
 
   return (
     <motion.article
+      ref={cardRef}
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       className="border-b border-border/50 px-4 py-4 hover:bg-primary/5 transition-colors cursor-pointer group"
       onClick={() => setShowMenu(false)}
     >
       <div className="flex gap-3">
-        {/* Avatar */}
         <div className="shrink-0">
           {post.author.avatarUrl ? (
             <img
@@ -216,7 +295,6 @@ export default React.memo(function PostCard({ post, onNavigateToNews }: PostCard
           )}
         </div>
         <div className="flex-1 min-w-0">
-          {/* Header */}
           <div className="flex items-center gap-1.5 mb-1">
             <span className="font-semibold text-sm text-foreground hover:underline truncate">
               {post.author.displayName}
@@ -260,6 +338,7 @@ export default React.memo(function PostCard({ post, onNavigateToNews }: PostCard
                       onClick={(e) => { e.stopPropagation(); setShowMenu(false); handleDelete(); }}
                       className="w-full text-left px-4 py-2.5 text-xs font-bold text-rose-500 hover:bg-rose-50 transition-colors flex items-center gap-2"
                     >
+                      <Trash2 className="w-3.5 h-3.5" />
                       Delete Post
                     </button>
                   </motion.div>
@@ -268,19 +347,16 @@ export default React.memo(function PostCard({ post, onNavigateToNews }: PostCard
             </div>
           </div>
 
-          {/* Content */}
           <p className="text-sm text-foreground/90 leading-relaxed whitespace-pre-wrap break-words mb-3">
             {post.content}
           </p>
 
-          {/* Media */}
           {post.imageUrl && (
             <div className="mb-3 rounded-xl overflow-hidden border border-border/50">
               <img src={post.imageUrl} alt="" className="w-full max-h-80 object-cover" />
             </div>
           )}
 
-          {/* Metadata Card (Paper/Model/News Reference) */}
           {post.metadata && (
             <div 
               className="mb-4 p-3 bg-primary/5 rounded-2xl border border-primary/20 hover:bg-primary/10 transition-all cursor-pointer group/metadata shadow-sm"
@@ -313,7 +389,6 @@ export default React.memo(function PostCard({ post, onNavigateToNews }: PostCard
             </div>
           )}
 
-          {/* Actions */}
           <div className="flex items-center gap-5">
             <button
               onClick={(e) => { e.stopPropagation(); handleLike(); }}
@@ -327,8 +402,8 @@ export default React.memo(function PostCard({ post, onNavigateToNews }: PostCard
                   <motion.div
                     key={liked ? "liked" : "unliked"}
                     initial={{ scale: 0.8 }}
-                    animate={{ scale: 1 }}
-                    exit={{ scale: 0.8 }}
+                    animate={{ scale: [1, 1.3, 1] }}
+                    transition={{ duration: 0.2 }}
                   >
                     <Heart className={cn("w-4 h-4", liked && "fill-current")} />
                   </motion.div>
@@ -378,15 +453,12 @@ export default React.memo(function PostCard({ post, onNavigateToNews }: PostCard
               </div>
             </button>
 
-            {post.viewCount !== undefined && (
-              <div className="flex items-center gap-1.5 text-muted-foreground text-xs tabular-nums px-2">
-                <Eye className="w-4 h-4" />
-                <span>{post.viewCount}</span>
-              </div>
-            )}
+            <div className="flex items-center gap-1.5 text-muted-foreground text-xs tabular-nums px-2">
+              <Eye className="w-4 h-4" />
+              <span>{localViews}</span>
+            </div>
           </div>
 
-          {/* Comments Section */}
           <AnimatePresence>
             {showComments && (
               <CommentsSection postId={post.id} />

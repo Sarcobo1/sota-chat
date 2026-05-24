@@ -7,12 +7,10 @@ import crypto from "crypto";
 
 const router: IRouter = Router();
 
-// Get comments for a post, model, or other entity
 router.get("/comments", async (req, res) => {
   try {
     const { target_type, target_id } = req.query;
     
-    // Validate required parameters
     if (!target_type || typeof target_type !== "string" || !target_type.trim()) {
       res.status(400).json({ error: "target_type is required and must be a non-empty string" });
       return;
@@ -23,61 +21,74 @@ router.get("/comments", async (req, res) => {
       return;
     }
 
-    // Validate target_type is post (for now)
     const validTargetTypes = ["post", "model", "paper", "news_item", "dataset", "benchmark_battle"];
     if (!validTargetTypes.includes(target_type)) {
       res.status(400).json({ error: `target_type '${target_type}' is not supported. Valid types: ${validTargetTypes.join(", ")}` });
       return;
     }
 
-    // For now, only support posts
     if (target_type !== "post") {
       res.status(400).json({ error: `target_type '${target_type}' not yet supported` });
       return;
     }
 
-    // Validate target_id is a valid number
     const targetIdNum = Number(target_id);
     if (isNaN(targetIdNum) || targetIdNum <= 0) {
       res.status(400).json({ error: "target_id must be a valid positive number" });
       return;
     }
 
-    const comments = await db
+    const rows = await db
       .select({
         id: commentsTable.id,
         content: commentsTable.content,
         likesCount: commentsTable.likesCount,
         createdAt: commentsTable.createdAt,
-        author: {
-          id: usersTable.id,
-          username: usersTable.username,
-          displayName: usersTable.displayName,
-          avatarUrl: usersTable.avatarUrl,
-        },
+        userId: usersTable.id,
+        username: usersTable.username,
+        displayName: usersTable.displayName,
+        avatarUrl: usersTable.avatarUrl,
       })
       .from(commentsTable)
-      .innerJoin(usersTable, eq(commentsTable.authorId, usersTable.id))
+      .leftJoin(usersTable, eq(commentsTable.authorId, usersTable.id))
       .where(eq(commentsTable.postId, targetIdNum))
       .orderBy(desc(commentsTable.createdAt))
       .limit(50);
 
-    res.json({ items: comments, nextCursor: null });
+    const items = rows
+      .filter(r => r.userId !== null)
+      .map(r => ({
+        id: r.id,
+        content: r.content,
+        likesCount: r.likesCount,
+        createdAt: r.createdAt,
+        author: {
+          id: r.userId!,
+          username: r.username!,
+          displayName: r.displayName!,
+          avatarUrl: r.avatarUrl ?? null,
+        },
+      }));
+
+    res.json({ items, nextCursor: null });
   } catch (err) {
     req.log.error({ err }, "Failed to get comments");
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-// Create a comment on a post or other entity
 router.post("/comments", async (req, res) => {
   try {
     const { content, targetType, targetId } = req.body;
     const authorId = (req as any).currentUserId || 1;
 
-    // Validate required fields exist and are non-empty
     if (!content || typeof content !== "string" || !content.trim()) {
       res.status(400).json({ error: "content is required and must be a non-empty string" });
+      return;
+    }
+
+    if (content.trim().length > 1000) {
+      res.status(400).json({ error: "content must be 1000 characters or less" });
       return;
     }
 
@@ -91,29 +102,36 @@ router.post("/comments", async (req, res) => {
       return;
     }
 
-    // Validate targetType is post (for now)
     const validTargetTypes = ["post", "model", "paper", "news_item", "dataset", "benchmark_battle"];
     if (!validTargetTypes.includes(targetType)) {
       res.status(400).json({ error: `targetType '${targetType}' is not supported. Valid types: ${validTargetTypes.join(", ")}` });
       return;
     }
 
-    // For now, only support posts
     if (targetType !== "post") {
       res.status(400).json({ error: `targetType '${targetType}' not yet supported` });
       return;
     }
 
-    // Validate targetId is a valid number
     const targetIdNum = Number(targetId);
     if (isNaN(targetIdNum) || targetIdNum <= 0) {
       res.status(400).json({ error: "targetId must be a valid positive number" });
       return;
     }
 
+    const [post] = await db
+      .select({ id: postsTable.id })
+      .from(postsTable)
+      .where(eq(postsTable.id, targetIdNum))
+      .limit(1);
+
+    if (!post) {
+      res.status(404).json({ error: "Post not found" });
+      return;
+    }
+
     const b2Key = `comments/${targetId}/${crypto.randomUUID()}.txt`;
 
-    // Create comment in database first (INSTANT response)
     const [comment] = await db
       .insert(commentsTable)
       .values({
@@ -124,44 +142,46 @@ router.post("/comments", async (req, res) => {
       })
       .returning();
 
-    // Increment post's comment count
     await db
       .update(postsTable)
       .set({ commentsCount: sql`${postsTable.commentsCount} + 1` })
       .where(eq(postsTable.id, targetIdNum));
 
-    // Fetch full comment with user details in single query (FIX N+1)
     const [fullComment] = await db
       .select({
         id: commentsTable.id,
         content: commentsTable.content,
         likesCount: commentsTable.likesCount,
         createdAt: commentsTable.createdAt,
-        author: {
-          id: usersTable.id,
-          username: usersTable.username,
-          displayName: usersTable.displayName,
-          avatarUrl: usersTable.avatarUrl,
-        },
+        userId: usersTable.id,
+        username: usersTable.username,
+        displayName: usersTable.displayName,
+        avatarUrl: usersTable.avatarUrl,
       })
       .from(commentsTable)
-      .innerJoin(usersTable, eq(commentsTable.authorId, usersTable.id))
+      .leftJoin(usersTable, eq(commentsTable.authorId, usersTable.id))
       .where(eq(commentsTable.id, comment.id));
 
-    // Upload to B2 in background (DON'T AWAIT - non-blocking)
-    uploadContent(b2Key, content).catch((err) => {
-      req.log.error({ err, b2Key }, "Failed to upload comment to B2");
-      // Silently fail - comment is already saved in DB
-    });
+    uploadContent(b2Key, content.trim()).catch(() => {});
 
-    res.status(201).json(fullComment);
+    res.status(201).json({
+      id: fullComment?.id ?? comment.id,
+      content: fullComment?.content ?? comment.content,
+      likesCount: fullComment?.likesCount ?? 0,
+      createdAt: fullComment?.createdAt ?? comment.createdAt,
+      author: fullComment?.userId ? {
+        id: fullComment.userId,
+        username: fullComment.username!,
+        displayName: fullComment.displayName!,
+        avatarUrl: fullComment.avatarUrl ?? null,
+      } : { id: authorId, username: "unknown", displayName: "Unknown", avatarUrl: null },
+    });
   } catch (err) {
     req.log.error({ err }, "Failed to create comment");
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-// Delete a comment
 router.delete("/comments/:id", async (req, res) => {
   try {
     const commentId = Number(req.params.id);
@@ -184,15 +204,14 @@ router.delete("/comments/:id", async (req, res) => {
     }
 
     if (comment.b2Path) {
-      await deleteObject(comment.b2Path);
+      deleteObject(comment.b2Path).catch(() => {});
     }
 
     await db.delete(commentsTable).where(eq(commentsTable.id, commentId));
 
-    // Decrement post's comment count
     await db
       .update(postsTable)
-      .set({ commentsCount: sql`${postsTable.commentsCount} - 1` })
+      .set({ commentsCount: sql`GREATEST(${postsTable.commentsCount} - 1, 0)` })
       .where(eq(postsTable.id, comment.postId));
 
     res.json({ success: true });
@@ -202,7 +221,6 @@ router.delete("/comments/:id", async (req, res) => {
   }
 });
 
-// Like a comment (simple implementation)
 router.post("/comments/:id/like", async (req, res) => {
   try {
     const commentId = Number(req.params.id);
@@ -218,7 +236,6 @@ router.post("/comments/:id/like", async (req, res) => {
       return;
     }
 
-    // For now, just increment likes count
     const newLikesCount = comment.likesCount + 1;
     await db.update(commentsTable).set({ likesCount: newLikesCount }).where(eq(commentsTable.id, commentId));
 
@@ -230,4 +247,3 @@ router.post("/comments/:id/like", async (req, res) => {
 });
 
 export default router;
-
