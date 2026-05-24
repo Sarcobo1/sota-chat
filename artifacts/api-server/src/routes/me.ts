@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import { db } from "@workspace/db";
 import { usersTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 const router: IRouter = Router();
 
@@ -136,6 +136,17 @@ router.post("/register", async (req, res) => {
     if (!newUser) {
       res.status(500).json({ error: "Failed to create user record" });
       return;
+    }
+
+    // Auto-confirm the email in Supabase auth so the user can sign in immediately
+    // (bypasses the email confirmation requirement)
+    try {
+      await db.execute(
+        sql`UPDATE auth.users SET email_confirmed_at = now(), updated_at = now() WHERE id = ${supabaseId}::uuid AND email_confirmed_at IS NULL`
+      );
+    } catch (confirmErr) {
+      // Non-fatal — user was created, email confirm may already be set
+      req.log.warn({ confirmErr }, "Could not auto-confirm email");
     }
 
     res.status(201).json({

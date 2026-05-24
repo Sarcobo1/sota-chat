@@ -69,10 +69,17 @@ export default function LoginPage() {
           }
         }
 
-        // Auto sign-in after signup
+        // If signUp returned a session directly (email confirmation disabled), use it
+        if (authData.session?.access_token) {
+          setAuthTokenGetter(() => authData.session!.access_token);
+          toast.success("Welcome to Synapse!");
+          return;
+        }
+
+        // Otherwise email was auto-confirmed via backend — sign in now
         const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({ email, password });
-        
         if (signInError) {
+          // Fallback: ask user to log in manually
           toast.success("Account created! Please log in.");
           setIsLogin(true);
           return;
