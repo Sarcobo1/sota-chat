@@ -73,29 +73,25 @@ function Router() {
     return () => subscription.unsubscribe();
   }, []);
 
-  // In development, allow unauthenticated demo access if backend provides it
-  const isDev = import.meta.env.DEV;
-  const shouldQueryUser = !!session && sessionReady || isDev;
-  
+  // Only query user profile when we have a verified Supabase session
   const { data: user, isLoading: userLoading, error: userError } = useGetMe({
     query: { 
-      enabled: shouldQueryUser, // Allow demo access in dev mode
-      retry: 2, // Retry a couple times if there's a transient error
-      retryDelay: (attemptIndex: number) => Math.min(1000 * 2 ** attemptIndex, 30000),
-      refetchInterval: 1000 * 60 * 5, // Refetch every 5 minutes to keep session fresh
+      enabled: !!session && sessionReady,
+      retry: 1,
+      retryDelay: 1000,
+      refetchInterval: 1000 * 60 * 5,
     }
   } as any);
   const [location] = useLocation();
 
-  // In dev mode, treat successful user fetch as implicit authentication
-  const isAuthenticated = !!session || (isDev && user);
+  const isAuthenticated = !!session;
 
-  if (loading || !sessionReady || (shouldQueryUser && userLoading)) {
+  // Only block on loading when we're still initialising the session,
+  // OR when we have a session but are waiting for the first user fetch.
+  if (loading || !sessionReady || (!!session && userLoading)) {
     return <div className="h-screen w-screen flex items-center justify-center bg-background text-primary font-bold">Loading SOTA Chat...</div>;
   }
 
-  // If there's an error fetching the user profile, but we have a session, 
-  // it might mean the user record doesn't exist in our DB yet.
   if (session && userError) {
     console.error("User profile fetch error:", userError);
   }
