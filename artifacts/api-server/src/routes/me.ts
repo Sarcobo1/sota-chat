@@ -1,7 +1,11 @@
 import { Router, type IRouter } from "express";
 import { db } from "@workspace/db";
 import { usersTable } from "@workspace/db";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
+import { Pool } from "pg";
+
+// Direct pg pool for auth schema operations (Drizzle doesn't handle cross-schema raw SQL well)
+const pgPool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 const router: IRouter = Router();
 
@@ -139,13 +143,12 @@ router.post("/register", async (req, res) => {
     }
 
     // Auto-confirm the email in Supabase auth so the user can sign in immediately
-    // (bypasses the email confirmation requirement)
     try {
-      await db.execute(
-        sql`UPDATE auth.users SET email_confirmed_at = now(), updated_at = now() WHERE id = ${supabaseId}::uuid AND email_confirmed_at IS NULL`
+      await pgPool.query(
+        "UPDATE auth.users SET email_confirmed_at = now(), updated_at = now() WHERE id = $1::uuid AND email_confirmed_at IS NULL",
+        [supabaseId]
       );
     } catch (confirmErr) {
-      // Non-fatal — user was created, email confirm may already be set
       req.log.warn({ confirmErr }, "Could not auto-confirm email");
     }
 

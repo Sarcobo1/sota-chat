@@ -23,12 +23,11 @@ import LabPage from "@/pages/LabPage";
 import NotFound from "@/pages/not-found";
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { useGetMe, setAuthTokenGetter, setBaseUrl } from "@workspace/api-client-react";
+import { useGetMe, setAuthTokenGetter } from "@workspace/api-client-react";
 import { useLocation } from "wouter";
 
-// Initialize API base URL from environment
-const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000";
-setBaseUrl(apiUrl);
+// No base URL needed — Vite dev server proxies /api/* → localhost:5000
+// so all API calls use relative paths and work through Replit's proxy.
 
 const queryClient = new QueryClient({
   defaultOptions: {

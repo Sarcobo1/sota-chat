@@ -1,0 +1,30 @@
+tbglcblefddayfwbylzw.supabase.co/auth/v1/token?grant_type=password:1  Failed to load resource: the server responded with a status of 400 ()Understand this error
+tbglcblefddayfwbylzw.supabase.co/auth/v1/token?grant_type=password:1  Failed to load resource: the server responded with a status of 400 ()Understand this error
+api/auth/register:1  Failed to load resource: the server responded with a status of 400 (Bad Request)Understand this error
+LoginPage.tsx:67 Failed to create user record: Error: Username is already taken
+    at handleAuth (LoginPage.tsx:64:21)
+(anonymous) @ LoginPage.tsx:67Understand this error
+tbglcblefddayfwbylzw.supabase.co/auth/v1/signup:1  Failed to load resource: the server responded with a status of 429 ()Understand this error
+tbglcblefddayfwbylzw.supabase.co/auth/v1/signup:1  Failed to load resource: the server responded with a status of 429 ()Understand this error
+tbglcblefddayfwbylzw.supabase.co/auth/v1/token?grant_type=password:1  Failed to load resource: the server responded with a status of 400 ()Understand this error
+tbglcblefddayfwbylzw.supabase.co/auth/v1/token?grant_type=password:1  Failed to load resource: the server responded with a status of 400 ()Understand this error
+tbglcblefddayfwbylzw.supabase.co/auth/v1/signup:1  Failed to load resource: the server responded with a status of 429 ()Understand this error
+localhost:5000/api/auth/me:1  Failed to load resource: net::ERR_CONNECTION_REFUSEDUnderstand this error
+localhost:5000/api/auth/me:1  Failed to load resource: net::ERR_CONNECTION_REFUSEDUnderstand this error
+2App.tsx:96 User profile fetch error: TypeError: Failed to fetch
+    at customFetch (custom-fetch.ts:363:26)
+Router @ App.tsx:96
+react-stack-bottom-frame @ react-dom_client.js?v=1e100791:17424
+renderWithHooks @ react-dom_client.js?v=1e100791:4206
+updateFunctionComponent @ react-dom_client.js?v=1e100791:6619
+beginWork @ react-dom_client.js?v=1e100791:7654
+runWithFiberInDEV @ react-dom_client.js?v=1e100791:1485
+performUnitOfWork @ react-dom_client.js?v=1e100791:10868
+workLoopSync @ react-dom_client.js?v=1e100791:10728
+renderRootSync @ react-dom_client.js?v=1e100791:10711
+performWorkOnRoot @ react-dom_client.js?v=1e100791:10330
+performSyncWorkOnRoot @ react-dom_client.js?v=1e100791:11635
+flushSyncWorkAcrossRoots_impl @ react-dom_client.js?v=1e100791:11536
+processRootScheduleInMicrotask @ react-dom_client.js?v=1e100791:11558
+(anonymous) @ react-dom_client.js?v=1e100791:11649Understand this error
+custom-fetch.ts:363  GET http://localhost:5000/api/news?limit=10&sort=popularity net::ERR_CONNECTION_REFUSED
