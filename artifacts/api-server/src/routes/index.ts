@@ -17,6 +17,10 @@ import storageRouter from "./storage";
 import newsRouter from "./news";
 import qaRouter from "./qa";
 import commentsRouter from "./comments";
+import reputationRouter from "./reputation";
+import discoveriesRouter from "./discoveries";
+import modelMemoryRouter from "./model-memory";
+import labsRouter from "./labs";
 
 
 const router: IRouter = Router();
@@ -40,6 +44,10 @@ router.use(storageRouter);
 router.use(newsRouter);
 router.use(qaRouter);
 router.use(commentsRouter);
+router.use(reputationRouter);
+router.use(discoveriesRouter);
+router.use(modelMemoryRouter);
+router.use(labsRouter);
 
 
 export default router;

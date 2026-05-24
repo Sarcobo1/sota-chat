@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   Home, Compass, Cpu, BookOpen, Swords, Radio,
   MessageSquare, Bell, User, Search, Zap, Plus, LogOut, X, Loader2,
-  Sun, Moon, Server
+  Sun, Moon, Server, Trophy, FlaskConical
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useState, useEffect } from "react";
@@ -33,6 +33,7 @@ const MORE_NAV = [
   { href: "/papers",       icon: BookOpen,      label: "Papers" },
   { href: "/benchmarks",   icon: Swords,        label: "Battles" },
   { href: "/rooms",        icon: Radio,         label: "Rooms" },
+  { href: "/leaderboard",  icon: Trophy,        label: "Leaderboard" },
 ];
 
 interface NavItemProps {
@@ -251,7 +252,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             <div className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-primary/5 cursor-pointer transition-colors group">
               <div className="w-9 h-9 rounded-full bg-gradient-to-br from-primary to-[#ff9a9e] flex items-center justify-center text-white text-xs font-bold shadow-md overflow-hidden">
                 {myProfile?.avatarUrl ? (
-                  <img src={myProfile.avatarUrl || undefined} alt={myProfile.displayName} className="w-full h-full object-cover" />
+                  <img src={myProfile.avatarUrl ?? undefined} alt={myProfile.displayName ?? ""} className="w-full h-full object-cover" />
                 ) : (
                   myProfile?.displayName?.[0]?.toUpperCase() || "U"
                 )}

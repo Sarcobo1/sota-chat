@@ -512,4 +512,53 @@ router.delete("/posts/:id/repost", async (req, res) => {
   }
 });
 
+router.patch("/posts/:id/proof", async (req, res) => {
+  try {
+    const postId = Number(req.params.id);
+    if (isNaN(postId)) { res.status(400).json({ error: "Invalid id" }); return; }
+
+    const { proofType, proofData, requiresProof } = req.body;
+
+    const [post] = await db
+      .update(postsTable)
+      .set({
+        proofType: proofType ?? null,
+        proofData: proofData ?? null,
+        requiresProof: requiresProof ?? true,
+        updatedAt: new Date(),
+      })
+      .where(eq(postsTable.id, postId))
+      .returning();
+
+    if (!post) { res.status(404).json({ error: "Post not found" }); return; }
+    res.json({ success: true, post });
+  } catch (err) {
+    req.log.error({ err }, "Failed to update proof");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+router.post("/posts/:id/reproduced", async (req, res) => {
+  try {
+    const postId = Number(req.params.id);
+    if (isNaN(postId)) { res.status(400).json({ error: "Invalid id" }); return; }
+
+    const [post] = await db
+      .update(postsTable)
+      .set({
+        proofVerifiedCount: sql`${postsTable.proofVerifiedCount} + 1`,
+        proofScore: sql`LEAST(${postsTable.proofScore} + 0.1, 1.0)`,
+      })
+      .where(eq(postsTable.id, postId))
+      .returning();
+
+    if (!post) { res.status(404).json({ error: "Post not found" }); return; }
+
+    res.json({ success: true, proofVerifiedCount: post.proofVerifiedCount, proofScore: post.proofScore });
+  } catch (err) {
+    req.log.error({ err }, "Failed to mark reproduced");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
 export default router;

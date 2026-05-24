@@ -17,6 +17,9 @@ import ProfilePage from "@/pages/ProfilePage";
 import LoginPage from "@/pages/LoginPage";
 import OnboardingPage from "@/pages/OnboardingPage";
 import { DashboardPage } from "@/pages/DashboardPage";
+import LeaderboardPage from "@/pages/LeaderboardPage";
+import ModelMemoryPage from "@/pages/ModelMemoryPage";
+import LabPage from "@/pages/LabPage";
 import NotFound from "@/pages/not-found";
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
@@ -130,6 +133,9 @@ function Router() {
                   <Route path="/messages" component={MessagesPage} />
                   <Route path="/notifications" component={NotificationsPage} />
                   <Route path="/profile/:username" component={ProfilePage} />
+                  <Route path="/leaderboard" component={LeaderboardPage} />
+                  <Route path="/models/:modelId/memory" component={ModelMemoryPage} />
+                  <Route path="/lab/:userId" component={LabPage} />
                   <Route component={NotFound} />
                 </Switch>
               </Layout>

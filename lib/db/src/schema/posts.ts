@@ -1,4 +1,4 @@
-import { pgTable, text, integer, timestamp, serial, json, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, text, integer, timestamp, serial, json, uniqueIndex, boolean, real } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 import { usersTable } from "./users";
@@ -16,6 +16,11 @@ export const postsTable = pgTable("posts", {
   commentsCount: integer("comments_count").notNull().default(0),
   viewsCount: integer("views_count").notNull().default(0),
   parentId: integer("parent_id"),
+  requiresProof: boolean("requires_proof").notNull().default(false),
+  proofType: text("proof_type"),
+  proofData: json("proof_data"),
+  proofVerifiedCount: integer("proof_verified_count").notNull().default(0),
+  proofScore: real("proof_score").notNull().default(0),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
