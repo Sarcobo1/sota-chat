@@ -1,0 +1,64 @@
+You are working on the Synapse platform (sota-chat repo).
+
+PROBLEM: Agent says 5 features were implemented but user can only see 
+the Leaderboard in the sidebar. Nothing else is accessible.
+
+TASK: Verify what exists and fix all navigation/routing gaps.
+
+STEP 1 — CHECK WHAT FILES ACTUALLY EXIST:
+Run these commands and show me the output:
+  find artifacts/synapse/src/pages -name "*.tsx" | sort
+  find artifacts/synapse/src/components -name "*.tsx" | sort
+  cat artifacts/synapse/src/App.tsx
+  cat artifacts/synapse/src/components/Layout.tsx
+
+STEP 2 — CHECK ROUTES IN App.tsx:
+The following routes MUST exist in App.tsx:
+  /leaderboard → LeaderboardPage
+  /lab/:userId → LabPage
+  /models/:modelId/memory → ModelMemoryPage
+  /login → LoginPage
+  /register → RegisterPage
+
+If any are missing: add them now.
+
+STEP 3 — CHECK SIDEBAR IN Layout.tsx:
+The following items MUST appear in the sidebar nav:
+  - Feed (/)
+  - Explore
+  - Models
+  - Papers
+  - Benchmarks
+  - Leaderboard (/leaderboard) — Trophy icon
+  - My Lab (/lab/1) — FlaskConical icon
+  - Messages
+  - Notifications
+  - Profile
+
+If any are missing from the nav array: add them now.
+
+STEP 4 — CHECK API ROUTES ARE REGISTERED:
+Run: cat artifacts/api-server/src/routes/index.ts
+Verify these routers are registered:
+  /api/reputation → reputationRouter
+  /api/discoveries → discoveriesRouter
+  /api/labs → labsRouter
+
+If missing: add them and restart the API server.
+
+STEP 5 — QUICK SMOKE TEST:
+After fixing, curl these endpoints and confirm 200 response (not 404/500):
+  curl http://localhost:8080/api/reputation/leaderboard
+  curl http://localhost:8080/api/labs/featured
+  curl http://localhost:8080/api/discoveries
+
+STEP 6 — FIX FEED PAGE:
+Open artifacts/synapse/src/pages/FeedPage.tsx (or Feed.tsx).
+There are pre-existing TypeScript errors. Fix them now:
+  - Any 'any' type issues
+  - Any missing imports
+  - Any undefined property access errors
+Run pnpm run typecheck and fix ALL errors until it's clean.
+
+After all fixes: confirm which pages are now accessible by listing 
+all routes in App.tsx.
